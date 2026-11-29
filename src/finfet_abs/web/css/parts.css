@@ -699,4 +699,6 @@ a.popup-body:hover .popup-open { text-decoration: underline; }
   background: color-mix(in srgb, var(--accent) 14%, transparent); border-left: 3px solid var(--accent); font-weight: 600; }
 .tut-action-label { flex: none; font-size: var(--fs-small); color: var(--accent); }
 .tut-done { display: flex; gap: var(--sp-2); align-items: center; margin: 0 0 var(--sp-2); font-weight: 700; color: var(--ok, #4cc38a); }
+.tut-done-text { display: flex; flex-direction: column; gap: 2px; }
+.tut-done-msg { font-weight: 400; color: var(--text); }
 .tut-done-mark { display: inline-grid; place-items: center; width: 1.5em; height: 1.5em; border-radius: 50%; background: color-mix(in srgb, var(--ok, #4cc38a) 20%, transparent); }

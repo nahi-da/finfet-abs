@@ -1,8 +1,8 @@
 // チュートリアルの表示（4.12.2。v1.7.0）。説明する部品の周りを暗くし、横に吹き出しを表示します。
 // v1.7.4: 章に分け、章の初めに目的を説明します。吹き出しには章の進み具合と、現在の画面を示します。
-// v1.8.0（依頼者の依頼）: 「できました」を長く表示し（[次へ] ですぐ進めます）、[戻る] でどの手順にも戻れるようにしました。
+// v1.8.0（依頼者の依頼）: 「ステップ完了」を長く表示し（[次へ] ですぐ進めます）、[戻る] でどの手順にも戻れるようにしました。
 // 戻って見ている手順（max より前）では、操作が済んだかを確かめず、[次へ] で進みます。
-// 操作が済んだら「できました」と結果を示し、説明のある手順は [次へ] を押すまで待ちます（依頼者の意見: 次の指示に移るのが早く、
+// 操作が済んだら「ステップ完了」と結果を示し、説明のある手順は [次へ] を押すまで待ちます（依頼者の意見: 次の指示に移るのが早く、
 // 何をしているのか分からないまま、指示どおりに動くだけになってしまう）。
 // 手順の位置はタブごとに sessionStorage に保持し、ページを移っても続きから表示します。
 // 部品の有無と、操作が済んだか（done）は、一定の間隔で確かめます（ページの描き直しやダイアログにも追随するため）。
@@ -119,7 +119,7 @@ function visible(el) {
   return r.width > 0 && r.height > 0 ? r : null;
 }
 
-/** 操作が済んだ後、「できました」を表示してから次へ進むまでの時間（ミリ秒。v1.8.0 で 0.9 秒から延ばしました。
+/** 操作が済んだ後、「ステップ完了」を表示してから次へ進むまでの時間（ミリ秒。v1.8.0 で 0.9 秒から延ばしました。
  * 依頼者の意見: 一瞬すぎる。吹き出しの [次へ] で、すぐに進むこともできます） */
 const FLASH_MS = 2500;
 let flash = { i: -1, until: 0 };
@@ -155,7 +155,7 @@ function tick() {
   }
   const hostEl = host();
   if (layer.parentNode !== hostEl) hostEl.append(layer);
-  // 「できました」と、戻って見ている手順では、操作の結果の部品（なければ操作した部品）を示します
+  // 「ステップ完了」と、戻って見ている手順では、操作の結果の部品（なければ操作した部品）を示します
   const fns = phase === 'after' ? [step.afterTarget] : phase === 'flash' ? [step.afterTarget, step.target]
     : phase === 'review' ? [step.target, step.afterTarget] : [step.target];
   let el = null;
@@ -207,6 +207,15 @@ function chapterBar(step) {
     h('span', { class: 'tut-chapter-name', text: `${c} / ${n}　${CHAPTERS[c]}` }));
 }
 
+/**
+ * 操作が済んだことの表示（v1.8.0。依頼者の意見: 「できました」は幼稚に感じる → 見出し「ステップ完了」と文）。
+ * @param {string} message
+ */
+function doneBlock(message) {
+  return h('div', { class: 'tut-done' }, h('span', { class: 'tut-done-mark', 'aria-hidden': 'true', text: '✓' }),
+    h('span', { class: 'tut-done-text' }, h('strong', { text: 'ステップ完了' }), h('span', { class: 'tut-done-msg', text: message })));
+}
+
 function drawBubble(i, step, missing, phase) {
   const bubble = layer.querySelector('.tut-bubble');
   bubble.classList.toggle('tut-intro', !!step.intro && (phase === 'do' || phase === 'review'));
@@ -247,14 +256,14 @@ function drawBubble(i, step, missing, phase) {
     if (step.list) body.push(h('ol', { class: 'tut-list' }, ...step.list.map((t) => h('li', { text: t }))));
     if (phase === 'review') {
       // 戻って見ている手順: 操作は済んでいるため、操作の指示の代わりに結果の説明を示します
-      if (step.done) body.push(h('div', { class: 'tut-done' }, h('span', { class: 'tut-done-mark', 'aria-hidden': 'true', text: '✓' }), h('span', { text: '操作は済んでいます' })));
+      if (step.done) body.push(doneBlock('この手順の操作は完了しています'));
       if (step.after) for (const t of [].concat(step.after)) body.push(h('p', { class: 'tut-text', text: t }));
     } else if (step.action && !missing) {
       body.push(h('div', { class: 'tut-action' }, h('span', { class: 'tut-action-label', text: '操作' }), h('span', { text: step.action })));
     }
     if (missing) body.push(h('p', { class: 'tut-missing', text: '説明する部品が画面に見つかりません。[次へ] で先に進めます。' }));
   } else {
-    body.push(h('div', { class: 'tut-done' }, h('span', { class: 'tut-done-mark', 'aria-hidden': 'true', text: '✓' }), h('span', { text: 'できました' })));
+    body.push(doneBlock('正しく操作できました'));
     if (phase === 'after') for (const t of [].concat(step.after)) body.push(h('p', { class: 'tut-text', text: t }));
   }
   bubble.replaceChildren(...[chapterBar(step), head, ...body, h('div', { class: 'tut-btns' }, ...btns)].filter(Boolean));
