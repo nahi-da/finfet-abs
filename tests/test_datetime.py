@@ -247,3 +247,33 @@ class RandomBruteTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MessageTest(unittest.TestCase):
+    """誤りのメッセージは、画面の欄の名前で示します（v1.8.5。依頼 2026-11-29（7））。"""
+
+    def msg(self, value, pattern="{{dt=YYYY}}/{{dt=MM}}/{{dt=DD}}", variables=None) -> str:
+        with self.assertRaises(PatternError) as cm:
+            compile_path(pattern, variables or dtvar(value), input_timezone="utc", ctx=CTX)
+        return cm.exception.issues[0].message
+
+    def test_period(self) -> None:
+        self.assertEqual(self.msg({"mode": "period", "start": "", "end": ""}), "変数「dt」: 期間の開始を入力してください。")
+        self.assertEqual(self.msg({"mode": "period", "start": "2026-11-01", "end": ""}), "変数「dt」: 期間の終了を入力してください。")
+        self.assertIn("期間の開始「2026-02-30」は存在しない日時です", self.msg({"mode": "period", "start": "2026-02-30", "end": "2026-03-01"}))
+        m = self.msg({"mode": "period", "start": "2026-11-01", "end": "2026-11-02", "more": [{"start": "2026-11-05", "end": ""}]})
+        self.assertEqual(m, "変数「dt」: 2 つ目の期間の終了を入力してください。")
+        m = self.msg({"mode": "period", "start": "2000-01-01", "end": "2026-11-02", "step": 1, "step_unit": "day"})
+        self.assertIn("「詳細な設定」の間隔が細かすぎます", m)
+
+    def test_relative_and_units(self) -> None:
+        self.assertIn("「何日前から」と「何日前まで」は 0 以上", self.msg({"mode": "relative", "kind": "days_ago", "from": -1, "to": 0}))
+        self.assertIn("年の範囲の終了が開始より前です", self.msg({"mode": "units", "units": {"year": {"mode": "range", "start": 2026, "end": 2025}}}))
+
+    def test_number_and_chars(self) -> None:
+        num = lambda v: {"n": {"type": "number", "value": v}}  # noqa: E731
+        self.assertEqual(self.msg(None, "{{n}}", num({"mode": "fixed"})), "変数「n」の値を入力してください。")
+        self.assertEqual(self.msg(None, "{{n}}", num({"mode": "range", "start": 3})), "変数「n」の範囲の終了を入力してください。")
+        self.assertEqual(self.msg(None, "{{n}}", num({"mode": "fixed", "value": -1})), "変数「n」の値は 0 以上の整数で入力してください。")
+        s = {"s": {"type": "string", "value": {"mode": "chars", "classes": []}}}
+        self.assertIn("「指定した文字」を入力してください", self.msg(None, "{{s}}", s))

@@ -1,7 +1,7 @@
 // フォルダーの選択（4.3.7）。ブラウザからは PC のフォルダーのパスを得られないため、本ツールのダイアログで選びます。
 
 import * as api from '../api.js';
-import { button, debounce, h, replace } from '../dom.js';
+import { button, debounce, h, isImeKey, replace } from '../dom.js';
 import { size } from '../format.js';
 import { openDialog } from './dialog.js';
 import { setError, textInput } from './form.js';
@@ -68,7 +68,7 @@ export function pickFolder(opt = {}) {
     }, 300);
     pathInput.addEventListener('input', onType);
     pathInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
+      if (e.key === 'Enter' && !isImeKey(e)) {
         e.preventDefault();
         go(pathInput.value.trim());
       }
@@ -91,7 +91,7 @@ export function pickFolder(opt = {}) {
           setError(nameInput, e.message);
         }
       };
-      nameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') create(); });
+      nameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !isImeKey(e)) create(); });
       sub.setFoot(h('span.push'), button('キャンセル', () => sub.close(true)), button('作成', create, { primary: true }));
       nameInput.focus();
     };

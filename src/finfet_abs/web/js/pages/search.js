@@ -169,6 +169,8 @@ export async function render(ctx) {
   // 広い画面では 2 列（左: 接続先・パスパターン、右: 変数）にします（v1.5.0。依頼者の意見: 大きい画面で余白が多い）
   root.append(h('div', { class: 'search-cols' }, h('div', { class: 'search-col' }, targetsSec, patternSec), h('div', { class: 'search-col vars-col' }, varsSec)), bottom);
   let analysis = null;
+  // 変数の値の指定の誤り（v1.8.5。依頼 2026-11-29（7）: パスパターンの下ではなく、その変数の欄に表示します）
+  let varIssue = null;
   const containerSuggestions = new Map();
   const testResults = new WeakMap(); // 接続先 → [テスト] の結果
 
@@ -525,6 +527,7 @@ export async function render(ctx) {
     for (const n of names) {
       const def = state.variables[n];
       const row = variableRow({
+        error: varIssue && varIssue.name === n ? varIssue.message.replace(`変数「${n}」: `, '') : null,
         name: n, def, inPattern: analysis ? inPattern.has(n) : true, formats: formatsOf(n), inputTimezone: state.input_timezone,
         dtInfo: (analysis?.datetimes || []).find((x) => x.name === n) || null,
         onChange: () => { save(); drawVars(); analyzeSoon(); },
@@ -655,8 +658,7 @@ export async function render(ctx) {
     }
     save();
     const iss = res.issues[0];
-    patternErr.hidden = !iss;
-    patternErr.textContent = iss ? (iss.pos ? `${iss.pos} 文字目: ${iss.message}` : iss.message) : '';
+    showIssue(iss);
     pi.setError(iss && iss.pos ? iss.pos - 1 : null);
     clear(hint);
     hint.hidden = true;
@@ -697,6 +699,14 @@ export async function render(ctx) {
   }
   const analyzeSoon = debounce(analyze, 300);
 
+  /** 誤りを表示します。変数の値の指定の誤り（位置がなく、変数の名前がある）は、その変数の欄に表示します。 */
+  function showIssue(iss) {
+    varIssue = iss && !iss.pos && iss.name && state.variables[iss.name] ? iss : null;
+    const top = iss && !varIssue ? iss : null;
+    patternErr.hidden = !top;
+    patternErr.textContent = top ? (top.pos ? `${top.pos} 文字目: ${top.message}` : top.message) : '';
+  }
+
   function commonPrefix(list) {
     let p = list[0] || '';
     for (const s of list) while (!s.startsWith(p)) p = p.slice(0, -1);
@@ -732,9 +742,11 @@ export async function render(ctx) {
     } catch (e) {
       if (e.data && e.data.issues) {
         const iss = e.data.issues[0];
-        patternErr.hidden = false;
-        patternErr.textContent = iss.pos ? `${iss.pos} 文字目: ${iss.message}` : iss.message;
-        pi.focus();
+        showIssue(iss);
+        drawVars();
+        const err = varIssue && rows.get(varIssue.name)?.querySelector('.var-error');
+        if (err) err.scrollIntoView({ block: 'nearest' });
+        else pi.focus();
       } else if (e.data && e.data.target_index !== undefined) {
         toastError(e);
       } else {

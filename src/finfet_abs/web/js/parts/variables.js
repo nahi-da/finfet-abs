@@ -1,7 +1,7 @@
 // 変数の行（4.4.3）。種類によって、値の指定の欄の形が変わります。
 
 import * as api from '../api.js';
-import { addButton, button, clear, h, iconButton, isRedrawing, linkButton, removeButton } from '../dom.js';
+import { addButton, button, clear, h, iconButton, isImeKey, isRedrawing, linkButton, removeButton } from '../dom.js';
 import { on } from '../events.js';
 import { openDialog } from './dialog.js';
 import { checkbox, select, setError, textInput } from './form.js';
@@ -212,7 +212,7 @@ export function variableRow(ctx) {
       add(t.split(/\r?\n/));
       return true;
     };
-    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); commit(); } });
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !isImeKey(e)) { e.preventDefault(); commit(); } });
     // 欄から離れたら加えます。描き直しで欄が取り除かれたときは加えません（文字は新しい欄に残ります）。
     // 加えると変数の欄が描き直されるため、移った先の部品にフォーカスが入ってから加えます
     inp.addEventListener('blur', () => { if (!isRedrawing() && inp.isConnected) setTimeout(commit, 0); });
@@ -767,7 +767,11 @@ export function variableRow(ctx) {
         return s.mode === 'fixed' ? `${s.value}${l}` : s.mode === 'range' ? `${s.start}〜${s.end}${l}${s.step > 1 ? `（${s.step} ごと）` : ''}` : `すべての${l}`;
       });
       box.append(h('strong', { text: `${parts.join('・')}（${tzName}）` }));
-    } else {
+    } else if (ctx.error) {
+      // 値の指定の誤り（v1.8.5。以前はパスパターンの下に表示し、ここは「期間を確認しています…」のままでした）
+      box.append(errorLine());
+    } else if (ctx.inPattern !== false) {
+      // パスパターンに含まれない変数は確認しないため、表示しません（v1.8.5）
       box.append(h('span', { class: 'muted', text: '期間を確認しています…' }));
     }
     if (v.mode === 'period' && found && found.complete !== false && v.start && v.end) {
@@ -856,6 +860,9 @@ export function variableRow(ctx) {
       shown.bar = next;
     }
   };
+  // 値の指定の誤り（v1.8.5）。日時の変数は「検索する期間」の場所に、そのほかは欄の最後に表示します
+  function errorLine() { return h('div', { class: 'field-error var-error', role: 'alert', text: ctx.error }); }
+  if (ctx.error && !body.querySelector('.var-error')) body.append(errorLine());
   return row;
 }
 

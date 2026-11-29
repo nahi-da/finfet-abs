@@ -227,36 +227,43 @@ _PERIOD_SEP = re.compile(
 _PERIOD_DIGITS = re.compile(r"^\d{4}(?:\d{2}){0,5}$")
 
 
-def parse_period_point(text: str) -> tuple[tuple[int, ...], int]:
-    """期間の入力の1つの端を解析し、(上位からの値, 最も細かい単位) を返します（7.3.1）。"""
+def parse_period_point(text: str, label: str = "期間の開始") -> tuple[tuple[int, ...], int]:
+    """期間の入力の1つの端を解析し、(上位からの値, 最も細かい単位) を返します（7.3.1）。
+
+    label は誤りのメッセージに使う、画面の欄の名前です（v1.8.5。依頼 2026-11-29（7）: 画面は日付の入力欄で、
+    以前の「日時「」の形式が正しくありません（例: …）」は、空のときにも書き方の例を示していました）。
+    """
     s = (text or "").strip()
+    if not s:
+        raise ValueError(f"{label}を入力してください。")
     m = _PERIOD_SEP.match(s)
     if m:
         vals = tuple(int(g) for g in m.groups() if g is not None)
     elif _PERIOD_DIGITS.match(s):
         vals = tuple(int(s[0:4]) if i == 0 else int(s[2 + 2 * i:4 + 2 * i]) for i in range((len(s) - 2) // 2))
     else:
-        raise ValueError(f"日時「{text}」の形式が正しくありません（例: 2026-11-20、2026-11-20 09:00）。")
+        raise ValueError(f"{label}「{text}」の形式が正しくありません（例: 2026-11-20、2026-11-20 09:00）。")
     if not valid_fields(vals):
-        raise ValueError(f"日時「{text}」は存在しない日時です。")
+        raise ValueError(f"{label}「{text}」は存在しない日時です。")
     return vals, len(vals) - 1
 
 
-def period_ranges(start: str, end: str, step: int | None = None, step_unit: str | None = None) -> Ranges:
-    """期間（開始・終了、任意で間隔）を区間の並びにします。"""
-    s_vals, s_unit = parse_period_point(start)
-    e_vals, _ = parse_period_point(end)
+def period_ranges(start: str, end: str, step: int | None = None, step_unit: str | None = None,
+                  label: str = "期間") -> Ranges:
+    """期間（開始・終了、任意で間隔）を区間の並びにします。label は誤りのメッセージに使う名前（2 つ目の期間など）。"""
+    s_vals, s_unit = parse_period_point(start, f"{label}の開始")
+    e_vals, _ = parse_period_point(end, f"{label}の終了")
     lo = unit_start(s_vals)
     hi = unit_end(e_vals)
     if hi <= lo:
-        raise ValueError("期間の終了が開始より前です。")
+        raise ValueError(f"{label}の終了が開始より前です。")
     if not step:
         return [(lo, hi)]
     if step_unit not in UNITS:
-        raise ValueError("間隔の単位を選択してください。")
+        raise ValueError("「詳細な設定」の間隔の単位を選択してください。")
     su = UNITS.index(step_unit)
     if step < 1:
-        raise ValueError("間隔は 1 以上で指定してください。")
+        raise ValueError("「詳細な設定」の間隔は 0（指定なし）か、1 以上で指定してください。")
     out: Ranges = []
     k = 0
     while True:
@@ -270,7 +277,8 @@ def period_ranges(start: str, end: str, step: int | None = None, step_unit: str 
         out.append((occ, min(add_unit(occ, s_unit, 1), hi)))
         k += 1
         if k > MAX_STEPS:
-            raise ValueError(f"間隔の回数が多すぎます（上限 {MAX_STEPS:,} 回）。")
+            raise ValueError(f"「詳細な設定」の間隔が細かすぎます（期間の中で {MAX_STEPS:,} 回を超えます）。"
+                             "間隔を広げるか、期間を短くしてください。")
     return merge_ranges(out)
 
 
@@ -302,10 +310,10 @@ def relative_ranges(kind: str, now_wall: datetime, n: int | None = None, from_: 
     if kind == "days_ago":
         a, b = int(from_ or 0), int(to or 0)
         if a < 0 or b < 0:
-            raise ValueError("日数は 0 以上で指定してください。")
+            raise ValueError("「何日前から」と「何日前まで」は 0 以上で指定してください。")
         far, near = max(a, b), min(a, b)
         return [(today - timedelta(days=far), today - timedelta(days=near) + timedelta(days=1))]
-    raise ValueError(f"不明な相対的な期間です: {kind}")
+    raise ValueError(f"「相対」の期間の種類（{kind}）が正しくありません。")
 
 
 # ---------------------------------------------------------------- タイムゾーン
@@ -394,10 +402,10 @@ def parse_units(spec: dict) -> UnitsSpec:
             if end < start:
                 raise ValueError(f"{UNIT_LABELS[unit]}の範囲の終了が開始より前です。")
             if step < 1:
-                raise ValueError("間隔は 1 以上で指定してください。")
+                raise ValueError(f"{UNIT_LABELS[unit]}の間隔は 1 以上で指定してください。")
             out.allowed[unit] = set(range(start, end + 1, step))
         else:
-            raise ValueError(f"不明な指定です: {mode}")
+            raise ValueError(f"「単位ごと」の{UNIT_LABELS[unit]}の指定（{mode}）が正しくありません。")
     return out
 
 
@@ -423,18 +431,16 @@ def resolve_value(value: dict, *, now_utc: datetime, input_zone: Zone, path_zone
         # 追加の期間（v1.5.0。依頼者の依頼: 複数の期間を指定する）。どれかの期間に入れば一致します
         more = value.get("more") or []
         if len(more) > MAX_EXTRA_PERIODS:
-            raise ValueError(f"追加できる期間は {MAX_EXTRA_PERIODS} 個までです。")
+            raise ValueError(f"[期間を追加] で追加できる期間は {MAX_EXTRA_PERIODS} 個までです。")
         for i, p in enumerate(more):
-            try:
-                rs += period_ranges((p or {}).get("start", ""), (p or {}).get("end", ""), value.get("step"), value.get("step_unit"))
-            except ValueError as exc:
-                raise ValueError(f"{i + 2} つ目の期間: {exc}") from None
+            rs += period_ranges((p or {}).get("start", ""), (p or {}).get("end", ""), value.get("step"), value.get("step_unit"),
+                                label=f"{i + 2} つ目の期間")
         rs = merge_ranges(rs)
     elif mode == "relative":
         now_wall = input_zone.from_utc(now_utc.astimezone(timezone.utc).replace(tzinfo=None))
         rs = relative_ranges(value.get("kind", ""), now_wall, value.get("n"), value.get("from"), value.get("to"))
     else:
-        raise ValueError(f"不明な値の指定です: {mode}")
+        raise ValueError(f"指定の方法（{mode}）が正しくありません。")
     return DateTimeValue("ranges", ranges=convert_ranges(rs, input_zone, path_zone), input_ranges=rs)
 
 
