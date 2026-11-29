@@ -112,5 +112,29 @@ class WalkTest(unittest.TestCase):
         self.assertLessEqual(r["requests"], 3)
 
 
+class IgnoreCaseTest(unittest.TestCase):
+    """「(?i:…)」の囲みと、大文字・小文字を区別しないたどり方（v1.8.2。既知の形式の入力の取得）。"""
+
+    def test_strip(self) -> None:
+        self.assertEqual(suggest.strip_inline_ignorecase(r"r=/(?i:subscriptions/{{sub}}/x)/y"), (r"r=/subscriptions/{{sub}}/x/y", True))
+        self.assertEqual(suggest.strip_inline_ignorecase(r"a/(?i:x|y)/b"), (r"a/(?i:x|y)/b", False))
+        self.assertEqual(suggest.strip_inline_ignorecase(r"(?i:a\)b)/c"), (r"a\)b/c", True))
+        self.assertEqual(suggest.strip_inline_ignorecase("plain/{{v}}"), ("plain/{{v}}", False))
+
+    def test_walk_ignore_case(self) -> None:
+        be = CountingBackend()
+        be.add_blobs("stexample01", "c", [BlobInfo(f"resourceId=/SUBSCRIPTIONS/s1/RESOURCEGROUPS/{rg}/PT1H.json", size=1)
+                                          for rg in ("RG-A", "RG-B")])
+        t = ContainerRef(AccountRef("stexample01", "core.windows.net", AuthRef("account_key")), "c")
+        variables = {"sub": {"type": "string", "value": {"mode": "any"}}, "rg": {"type": "string", "value": {"mode": "any"}}}
+        pat = "resourceId=/subscriptions/{{sub}}/resourceGroups/{{rg}}/PT1H\.json"
+        segs = suggest.split_segments(pat)
+        # 区別すると、文字の区切り（subscriptions）をそのままつなぐため見つかりません
+        r = suggest.walk_values(be, t, segs, "rg", lambda src: compile_path(src, variables, ctx=CTX))
+        self.assertEqual(r["values"], [])
+        segs = suggest.split_segments(pat)
+        r = suggest.walk_values(be, t, segs, "rg", lambda src: compile_path(src, variables, ctx=CTX, ignore_case=True), ignore_case=True)
+        self.assertEqual(r["values"], ["RG-A", "RG-B"])
+
 if __name__ == "__main__":
     unittest.main()

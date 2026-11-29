@@ -45,6 +45,25 @@ class ListingApiTest(unittest.TestCase):
     def lists(self) -> int:
         return len([r for r in self.app.services["backend"].requests if r[0] == "list"])
 
+    def test_0_known_format_discover(self) -> None:
+        # 既知の形式の入力（サブスクリプション ID・リソースグループ・リソース名）を、コンテナーの階層から取得します（v1.8.2）
+        t = {"storage_account": "stexample01", "container": "insights-logs-auditevent", "auth_kind": "account_key"}
+        r = self.run_task("/api/v1/known-formats/resource-logs/discover", {"target": t, "inputs": {"category": "AuditEvent", "rtype": "keyvault"}})
+        self.assertEqual(r["container"], "insights-logs-auditevent")
+        ins = r["inputs"]
+        self.assertEqual(len(ins["sub"]["values"]), 1)
+        self.assertEqual(ins["rg"]["values"], ["RG-EXAMPLE"])
+        self.assertEqual(ins["resource"]["values"], ["KV-EXAMPLE"])
+        # ログのカテゴリが空欄でも、コンテナー名から補います
+        r3 = self.run_task("/api/v1/known-formats/resource-logs/discover", {"target": t, "inputs": {"rtype": "keyvault"}})
+        self.assertEqual(r3["from_container"], {"category": "auditevent"})
+        self.assertEqual(r3["inputs"]["resource"]["values"], ["KV-EXAMPLE"])
+        # 入力済みの値はたどりません（その値で絞り込みます）
+        r2 = self.run_task("/api/v1/known-formats/resource-logs/discover",
+                           {"target": t, "inputs": {"category": "AuditEvent", "rtype": "keyvault", "rg": "RG-EXAMPLE"}})
+        self.assertNotIn("rg", r2["inputs"])
+        self.assertEqual(r2["inputs"]["resource"]["values"], ["KV-EXAMPLE"])
+
     def test_1_suggest_values_from_names(self) -> None:
         # 前の変数（日時）が「任意」でも、年の階層ではなく VM の名前を返します
         v = {"v1": {"type": "choice", "value": {"options": ["web01"], "selected": ["web01"]}},

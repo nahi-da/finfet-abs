@@ -459,3 +459,9 @@ details.more[open] summary { margin-bottom: var(--sp-2); }
 /* 接続先の表の見出しの行は、画面には表示せず、読み上げにだけ残します（v1.8.1。変数の欄の領域を広げるため。
    ストレージアカウント・コンテナー・認証は、それぞれの欄の中身で分かります） */
 .targets-head > div { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; padding: 0; border: 0; }
+/* 既知の形式の入力の補完（v1.8.2） */
+.kf-field { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.kf-hint { font-size: var(--fs-small); }
+.kf-hint:empty { display: none; }
+.kf-discover { margin: var(--sp-2) 0; gap: var(--sp-2); }
+.kf-discover:empty { display: none; }

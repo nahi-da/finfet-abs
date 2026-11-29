@@ -355,7 +355,10 @@ export async function render(ctx) {
     if (formatId && container) {
       try { inputs = (await api.post('/api/v1/known-formats/suggest-inputs', { id: formatId, container })).inputs; } catch { inputs = {}; }
     }
-    const b = await openKnownFormats({ formatId, inputs });
+    // 入力の補完に使う接続先（v1.8.2）: 形式の提案のあった接続先、なければ最初の接続先
+    const ts = toCondition().targets;
+    const target = (container && ts.find((t) => t.container === container)) || ts.find((t) => t.container) || ts[0] || null;
+    const b = await openKnownFormats({ formatId, inputs, target });
     if (!b) return;
     state.path_pattern = b.path_pattern;
     for (const [k, v] of Object.entries(b.variables)) state.variables[k] = { ...v, touched: true };

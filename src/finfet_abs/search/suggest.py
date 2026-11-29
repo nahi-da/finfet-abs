@@ -149,6 +149,49 @@ def split_segments(pattern: str) -> list[Segment] | None:
     return segs
 
 
+def strip_inline_ignorecase(pattern: str) -> tuple[str, bool]:
+    """「(?i:…)」（大文字・小文字を区別しない部分。既知の形式のリソース ID など）の囲みを外します。
+    中に「|」がある場合は外しません。戻り値: (外したパスパターン, 外したか)。外した場合は、walk_values に
+    ignore_case=True を渡し、大文字・小文字を区別せずにたどります（v1.8.2）。"""
+    out = pattern
+    changed = False
+    start = 0
+    while True:
+        i = out.find("(?i:", start)
+        if i < 0:
+            break
+        depth = 0
+        j = i
+        bar = False
+        end = -1
+        while j < len(out):
+            c = out[j]
+            if c == "\\":
+                j += 2
+                continue
+            if out.startswith("{{", j):
+                k = out.find("}}", j)
+                j = k + 2 if k >= 0 else len(out)
+                continue
+            if c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+                if depth == 0:
+                    end = j
+                    break
+            elif c == "|" and depth == 1:
+                bar = True
+            j += 1
+        if end < 0 or bar:
+            start = i + 4
+            continue
+        out = out[:i] + out[i + 4:end] + out[end + 1:]
+        changed = True
+        start = i
+    return out, changed
+
+
 def _spread(items: list, k: int) -> list:
     if len(items) <= k:
         return items
@@ -160,12 +203,16 @@ def _spread(items: list, k: int) -> list:
 
 def walk_values(backend, target, segments: list[Segment], name: str, compile_segment: Callable[[str], CompiledPath], *,
                 per_level: int = 10, max_requests: int = 300, max_children: int = 5000, time_limit: float = 90.0,
-                workers: int = 6, cancel: threading.Event | None = None,
+                workers: int = 6, cancel: threading.Event | None = None, ignore_case: bool = False,
                 progress: Callable[[dict], None] | None = None,
                 connection: Callable[[], object] | None = None) -> dict | None:
     """階層をたどって、変数 name の値を集めます。たどれない場合は None。
 
     戻り値: values（並べた値）、complete（すべての階層を確認したか）、requests、levels（たどった階層の数）
+
+    ignore_case: 大文字・小文字を区別しません。文字だけの区切りも、名前の一覧を取得して照らします
+    （区切りの文字をそのままパスにつなぐと、大文字・小文字が違う場合に見つからないため）。compile_segment も、
+    大文字・小文字を区別しないで照らすものを渡します
     """
     idx = next((i for i, sg in enumerate(segments) if name in sg.names), None)
     if idx is None:
@@ -176,7 +223,7 @@ def walk_values(backend, target, segments: list[Segment], name: str, compile_seg
         return None
     try:
         for sg in segments[:idx + 1]:
-            if sg.literal is None:
+            if sg.literal is None or ignore_case:
                 sg.compiled = compile_segment(sg.source)
     except PatternError:
         return None
@@ -213,7 +260,7 @@ def walk_values(backend, target, segments: list[Segment], name: str, compile_seg
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         for i, sg in enumerate(segments[:idx + 1]):
             is_target = i == idx
-            if sg.literal is not None and not is_target:
+            if sg.literal is not None and not is_target and not ignore_case:
                 frontier = [(p + sg.literal + "/", len(p) + len(sg.literal) + 1) for p, _ in frontier]
                 level += 1
                 state["level"] = level
@@ -265,4 +312,4 @@ class Cancelled(Exception):
     pass
 
 
-__all__ = ["Segment", "split_segments", "walk_values", "Cancelled", "Token"]
+__all__ = ["Segment", "split_segments", "strip_inline_ignorecase", "walk_values", "Cancelled", "Token"]
