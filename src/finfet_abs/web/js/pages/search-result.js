@@ -14,7 +14,7 @@ import { toast, toastError } from '../parts/toast.js';
 const NOTE_TEXT = { rehydrating: 'リハイドレート中', downloaded: 'ダウンロード済み', writing: '更新中の可能性' };
 const NOTE_FULL = { rehydrating: 'すでにリハイドレート中です', downloaded: '過去のジョブでダウンロード済みです', writing: '更新中の可能性があります' };
 // 注意の説明（v1.5.0。依頼者の意見: 「更新中の可能性」が何を示すかわからない）
-const DOC_RESOURCE_LOGS = 'https://learn.microsoft.com/azure/azure-monitor/platform/resource-logs#send-to-azure-storage';
+const DOC_RESOURCE_LOGS = 'https://learn.microsoft.com/azure/azure-monitor/logs/resource-logs?tabs=storage#destinations';
 const DOC_REHYDRATE = 'https://learn.microsoft.com/azure/storage/blobs/archive-rehydrate-overview';
 const NOTE_HELP = {
   writing: () => [
