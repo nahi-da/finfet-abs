@@ -58,6 +58,11 @@ SCHEMA: list[Field] = [
     _b("ui.activity_popups", True),
     # ジョブの終了などの通知音と、タスクバーのアイコンの点滅（v1.8.6。依頼 2026-11-29（8））
     _b("ui.sound", True),
+    # 通知音の種類（v1.8.7。依頼 2026-11-29（9）。音は web/js/parts/attention.js で作ります）
+    _c("ui.sound_type", "chime", "chime", "bell", "marimba", "harp", "pop", "digital"),
+    # 通知音・Windows の通知を出す場合（v1.8.7。依頼 2026-11-29（9）: 常に / 本ツールの画面がアクティブでない場合のみ）
+    _c("ui.sound_when", "always", "always", "away"),
+    _c("ui.browser_notifications_when", "away", "away", "always"),
     _b("ui.taskbar_flash", True),
     _c("ui.blob_name_display", "full", "full", "common", "tail"),
     # v1.4.0: テーマ（dark・light・system）と文字の大きさ

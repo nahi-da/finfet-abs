@@ -8,6 +8,7 @@ import { pickFolder } from '../parts/folder.js';
 import { hint } from '../parts/hint.js';
 import { checkbox, focusFirstError, formGrid, row, select, setError, showRow, textInput } from '../parts/form.js';
 import { toast, toastError } from '../parts/toast.js';
+import { chime, SOUND_TYPES } from '../parts/attention.js';
 
 const TZ = [['local', 'ローカル時刻'], ['utc', 'UTC']];
 
@@ -62,8 +63,11 @@ const HELP = {
   'ui.start_page': '本ツールの起動時に最初に開くページです。',
   'ui.activity_popups': 'お知らせを、画面の右上にポップアップでも表示します。クリックすると、ジョブや検索結果の詳細（エラーの場合はエラーの内容）を開きます。マウスポインターを重ねている間は表示が消えません。表示中のページに関するお知らせは、ポップアップで表示しません。すべてのお知らせは、上部のバーの「お知らせ」から後で確認できます。',
   'ui.sound': 'ジョブの完了・一部失敗・エラー、ダウンロードの開始待ち、サインインが必要になったときに、短い通知音を鳴らします。本ツールの画面を一度も操作していない（クリックしていない）場合は、ブラウザの制限で鳴らないことがあります。',
-  'ui.browser_notifications': 'お知らせを、Windows の通知（ブラウザの通知）でも知らせます。本ツールの画面がアクティブでない（ほかのウィンドウやタブを使っている）場合のみ通知します。オンにして保存すると、ブラウザが通知の許可を確認します。通知をクリックすると、ジョブなどの詳細を開きます。',
-  'ui.taskbar_flash': '本ツールの画面がアクティブでないときに、ジョブの完了・一部失敗・エラーなどで、本ツールの画面のブラウザのウィンドウのタスクバーのアイコンを点滅させます（そのウィンドウを前面にすると止まります）。ブラウザのウィンドウで、本ツールのタブを表示している場合に点滅します。タブのタイトルにも「●」を付けます。',
+  'ui.sound_type': '通知音の音色です。ジョブの完了と、エラー・ダウンロードの開始待ち・サインインが必要な場合とで、異なる音を鳴らします。[完了の音を再生]・[エラーの音を再生] で、保存する前に音を確認できます。音の大きさは、Windows とブラウザの音量に従います。',
+  'ui.sound_when': '「本ツールの画面がアクティブでない場合のみ」では、ほかのウィンドウやタブを使っている場合にのみ通知音を鳴らします。本ツールの画面を見ている場合は鳴らしません。',
+  'ui.browser_notifications_when': '「本ツールの画面がアクティブでない場合のみ」では、ほかのウィンドウやタブを使っている場合にのみ Windows の通知を出します。「常に」では、本ツールの画面を見ている場合も通知を出します。',
+  'ui.browser_notifications': 'お知らせを、Windows の通知（ブラウザの通知）でも知らせます。通知を出す場合は、「Windows の通知を出す場合」で選択します。オンにして保存すると、ブラウザが通知の許可を確認します。通知をクリックすると、ジョブなどの詳細を開きます。',
+  'ui.taskbar_flash': '本ツールの画面がアクティブでないときに、ジョブの完了・一部失敗・エラーなどで、本ツールの画面のブラウザのウィンドウのタスクバーのアイコンを点滅させます（そのウィンドウを前面にすると止まります）。ブラウザのウィンドウで、本ツールのタブを表示している場合に点滅します。前面のウィンドウは Windows が点滅させないため、本ツールの画面がアクティブな場合は点滅しません。タブのタイトルにも「●」を付けます。',
   'ui.blob_name_display': '検索結果などでの、Blob 名の表示方法の既定値です。',
   'exit.when_closed': '本ツールの画面をすべて閉じた場合に、本ツールを終了します。',
   'exit.wait_seconds': '画面をすべて閉じてから、本ツールが終了するまでの時間です（5 秒以上）。ページの再読み込みなどで、画面が一時的に閉じても終了しないよう、数秒の余裕を持たせています。',
@@ -82,28 +86,44 @@ const HELP = {
 /**
  * 節の定義。項目は [キー, ラベル, 種類, 追加の指定]。
  * 種類: num（数値）、check（チェックボックス）、select、text、dir（フォルダー）、radios、password
+ *
+ * 節は、項目の内容で分けます（v1.8.7。依頼 2026-11-29（9））。よく変更する節（画面・通知・検索・ダウンロード）を先に、
+ * 通常は変更しない節（速度と負荷・Blob の一覧の取得）を後に置きます。
  */
-function sections(session) {
+function sections() {
   return [
     {
-      id: 'search', title: '検索', items: [
-        ['search.max_results', '上限件数', 'num', { unit: '件' }],
-        ['search.max_prefixes', 'prefix の上限', 'num'],
-        ['search.merge_trial_pages', 'まとめて取得を試行するページ数', 'num'],
-        ['search.page_size', '1 回の要求で取得する件数', 'num', { unit: '件' }],
-        ['search.list_concurrency', '一覧の取得の並列数', 'num'],
-        ['search.input_timezone', '期間の入力の既定', 'select', { options: TZ }],
-        ['search.exclude_adls_directories', 'Data Lake のディレクトリを除外する', 'check'],
-        ['search.keep_recent', '検索結果を保持する数', 'num', { unit: '件' }],
-        ['listing.reuse', '一覧の保持', 'check', { text: '取得した Blob の一覧を一定時間保持し、次の検索で再利用する' }],
-        ['listing.ttl_minutes', '一覧を保持する時間', 'num', { unit: '分' }],
-        ['listing.max_items', '保持する一覧の上限', 'num', { unit: '件' }],
-        ['holidays.extra', '祝日として扱う日', 'text', { width: 'w-mid', placeholder: '例: 2026-12-29, 2026-12-30', optional: true }],
-        ['holidays.not_holiday', '祝日として扱わない日', 'text', { width: 'w-mid', placeholder: '例: 2026-11-23', optional: true }],
+      id: 'ui', title: '画面', items: [
+        ['ui.theme', 'テーマ', 'radios', { options: [['dark', 'ダーク'], ['light', 'ライト'], ['system', 'Windows の設定に合わせる']] }],
+        ['ui.font_size', '文字サイズ', 'radios', { options: [['auto', '画面の大きさに合わせる'], ['normal', '標準'], ['large', '大']] }],
+        ['ui.start_page', '起動時に開くページ', 'select', { options: [['jobs', 'ジョブ'], ['search', '検索']] }],
+        ['ui.blob_name_display', 'Blob 名の表示', 'select', { options: [['full', '全体'], ['common', '共通する階層を省略'], ['tail', '末尾のみ']] }],
       ],
     },
     {
-      id: 'fetch', title: '取得', items: [
+      id: 'notify', title: '通知', items: [
+        ['ui.activity_popups', 'ポップアップ', 'check', { text: 'ジョブの開始・完了・エラー、検索の終了などを、画面の右上にポップアップで通知する' }],
+        ['ui.sound', '通知音', 'check', { text: 'ジョブの完了・エラー、ダウンロードの開始待ちなどで、通知音を鳴らす' }],
+        ['ui.sound_type', '通知音の種類', 'sound', { options: SOUND_TYPES }],
+        ['ui.sound_when', '通知音を鳴らす場合', 'select', { options: [['always', '常に'], ['away', '本ツールの画面がアクティブでない場合のみ']] }],
+        ['ui.browser_notifications', 'Windows の通知', 'check', { text: 'お知らせを Windows の通知（ブラウザの通知）でも知らせる' }],
+        ['ui.browser_notifications_when', 'Windows の通知を出す場合', 'select', { options: [['away', '本ツールの画面がアクティブでない場合のみ'], ['always', '常に']] }],
+        ['ui.taskbar_flash', 'タスクバーの点滅', 'check', { text: '本ツールの画面がアクティブでないときに、ジョブの完了・エラーなどで、ブラウザのタスクバーのアイコンを点滅させる' }],
+      ],
+    },
+    {
+      id: 'search', title: '検索', items: [
+        ['search.input_timezone', '期間の入力の既定', 'select', { options: TZ }],
+        ['holidays.extra', '祝日として扱う日', 'text', { width: 'w-mid', placeholder: '例: 2026-12-29, 2026-12-30', optional: true }],
+        ['holidays.not_holiday', '祝日として扱わない日', 'text', { width: 'w-mid', placeholder: '例: 2026-11-23', optional: true }],
+        ['search.exclude_adls_directories', 'Data Lake のディレクトリを除外する', 'check'],
+        ['search.max_results', '上限件数', 'num', { unit: '件' }],
+        ['search.keep_recent', '検索結果を保持する数', 'num', { unit: '件' }],
+        ['history.max_entries', '検索履歴の上限', 'num', { unit: '件' }],
+      ],
+    },
+    {
+      id: 'download', title: 'ダウンロード', items: [
         ['fetch.directory', '保存先', 'dir'],
         ['fetch.job_folder', 'ジョブのフォルダー', 'check', { text: '保存先の下にジョブごとのフォルダーを作成する' }],
         ['fetch.path_structure', 'パス構造', 'select', { options: [['preserve', '階層を保つ'], ['flatten', '階層を名前にする'], ['name_only', 'ファイル名のみ'], ['template', '指定する']] }],
@@ -112,8 +132,14 @@ function sections(session) {
         ['fetch.verify_md5', 'MD5 の照合', 'check', { text: 'Content-MD5 が設定されている Blob を、ダウンロード後に照合する' }],
         ['fetch.extract_archives', '圧縮ファイルの展開', 'check', { text: 'ダウンロードした圧縮ファイル（zip・tar・gz・bz2・xz）を、同じフォルダーに展開する（.tar.gz のような多重の圧縮もすべて展開し、元のファイルは残す）' }],
         ['fetch.extract_max_gib', '展開の上限', 'num', { unit: 'GiB（1 つの圧縮ファイルを展開したときの合計サイズ。超えた場合は展開を中止）' }],
+      ],
+    },
+    {
+      id: 'job', title: 'ジョブ', items: [
+        ['queue.concurrent_jobs', '同時に実行するジョブの数', 'num'],
         ['fetch.reuse_search_info_minutes', '検索結果を確認の代わりに使用する時間', 'num', { unit: '分' }],
         ['queue.resume_on_startup', '起動時に実行中だったジョブを再開する', 'check'],
+        [['load.prevent_sleep_downloading', 'load.prevent_sleep_waiting'], 'スリープの抑止', 'sleep'],
       ],
     },
     {
@@ -126,23 +152,6 @@ function sections(session) {
       ],
     },
     {
-      id: 'load', title: '負荷', items: [
-        ['queue.concurrent_jobs', '同時に実行するジョブの数', 'num'],
-        ['transfer.max_connections', '全体の同時接続数', 'num'],
-        ['transfer.check_concurrency', '状態確認の並列数', 'num'],
-        ['transfer.rehydrate_concurrency', 'リハイドレートの要求の並列数', 'num'],
-        ['transfer.download_concurrency', 'ダウンロードの同時実行数', 'num', { unit: 'Blob' }],
-        ['transfer.connections_per_blob', '1 Blob あたりの接続数', 'num'],
-        ['transfer.chunk_size_mib', 'チャンクサイズ', 'num', { unit: 'MiB' }],
-        ['transfer.bandwidth_mbps', '帯域の上限', 'num', { unit: 'MB/s', mbps: true, step: 'any' }],
-        ['transfer.request_rate', '要求の数の上限', 'num', { unit: '件/秒' }],
-        ['transfer.retry_total', '再試行の回数', 'num', { unit: '回' }],
-        [['transfer.connect_timeout', 'transfer.read_timeout'], 'タイムアウト', 'timeouts'],
-        ['load.process_priority', '処理の優先度', 'select', { options: [['normal', '通常'], ['below_normal', 'やや低い'], ['background', '低い（バックグラウンド）']] }],
-        [['load.prevent_sleep_downloading', 'load.prevent_sleep_waiting'], 'スリープの抑止', 'sleep'],
-      ],
-    },
-    {
       id: 'auth', title: '認証', items: [
         ['auth.default_entra_mode', '既定の Entra ID の方式', 'radios', { options: [['user_account', 'Entra ID ユーザーアカウント'], ['access_key', 'アクセスキー']] }],
         ['auth.default_tenant', '既定のテナント', 'text', { width: 'w-mid', placeholder: 'organizations' }],
@@ -151,7 +160,8 @@ function sections(session) {
       ],
     },
     {
-      id: 'proxy', title: 'プロキシ', items: [
+      // 節の ID は、以前の「プロキシ」の節と同じ proxy のままにします（/settings#proxy で開けるように）
+      id: 'proxy', title: 'ネットワーク', items: [
         ['network.proxy.mode', 'プロキシ', 'radios', { options: [['auto', '自動'], ['manual', '指定する'], ['none', '使わない']] }],
         ['network.proxy.url', 'プロキシの URL', 'text', { width: 'w-long', mono: true, placeholder: 'http://proxy.example:8080', when: 'manual' }],
         ['network.proxy.bypass', '使わない宛先', 'text', { width: 'w-long', mono: true, placeholder: '*.contoso.com, 10.0.0.0/8', when: 'manual', optional: true }],
@@ -159,22 +169,45 @@ function sections(session) {
         ['network.proxy.password', 'パスワード', 'password', { width: 'w-mid', when: 'manual', optional: true }],
         ['network.ca_bundle', '追加の CA 証明書', 'text', { width: 'w-long', mono: true, placeholder: 'C:\\certs\\contoso-ca.pem', optional: true }],
         ['__proxy_test', '', 'proxytest'],
+        ['transfer.retry_total', '再試行の回数', 'num', { unit: '回' }],
+        [['transfer.connect_timeout', 'transfer.read_timeout'], 'タイムアウト', 'timeouts'],
       ],
     },
     {
-      id: 'ui', title: '画面', items: [
-        ['ui.theme', 'テーマ', 'radios', { options: [['dark', 'ダーク'], ['light', 'ライト'], ['system', 'Windows の設定に合わせる']] }],
-        ['ui.font_size', '文字サイズ', 'radios', { options: [['auto', '画面の大きさに合わせる'], ['normal', '標準'], ['large', '大']] }],
-        ['ui.start_page', '起動時に開くページ', 'select', { options: [['jobs', 'ジョブ'], ['search', '検索']] }],
-        ['ui.activity_popups', 'ポップアップ', 'check', { text: 'ジョブの開始・完了・エラー、検索の終了などを、画面の右上にポップアップで通知する' }],
-        ['ui.sound', '通知音', 'check', { text: 'ジョブの完了・エラー、ダウンロードの開始待ちなどで、通知音を鳴らす' }],
-        ['ui.browser_notifications', 'Windows の通知', 'check', { text: '本ツールの画面がアクティブでないときに、お知らせを Windows の通知（ブラウザの通知）でも知らせる' }],
-        ['ui.taskbar_flash', 'タスクバーの点滅', 'check', { text: '本ツールの画面がアクティブでないときに、ジョブの完了・エラーなどで、ブラウザのタスクバーのアイコンを点滅させる' }],
-        ['ui.blob_name_display', 'Blob 名の表示', 'select', { options: [['full', '全体'], ['common', '共通する階層を省略'], ['tail', '末尾のみ']] }],
+      id: 'load', title: '速度と負荷', items: [
+        ['transfer.bandwidth_mbps', '帯域の上限', 'num', { unit: 'MB/s', mbps: true, step: 'any' }],
+        ['transfer.max_connections', '全体の同時接続数', 'num'],
+        ['transfer.download_concurrency', 'ダウンロードの同時実行数', 'num', { unit: 'Blob' }],
+        ['transfer.connections_per_blob', '1 Blob あたりの接続数', 'num'],
+        ['transfer.chunk_size_mib', 'チャンクサイズ', 'num', { unit: 'MiB' }],
+        ['transfer.check_concurrency', '状態確認の並列数', 'num'],
+        ['transfer.rehydrate_concurrency', 'リハイドレートの要求の並列数', 'num'],
+        ['transfer.request_rate', '要求の数の上限', 'num', { unit: '件/秒' }],
+        ['load.process_priority', '処理の優先度', 'select', { options: [['normal', '通常'], ['below_normal', 'やや低い'], ['background', '低い（バックグラウンド）']] }],
+      ],
+    },
+    {
+      id: 'listing', title: 'Blob の一覧の取得', items: [
+        ['search.page_size', '1 回の要求で取得する件数', 'num', { unit: '件' }],
+        ['search.list_concurrency', '一覧の取得の並列数', 'num'],
+        ['search.max_prefixes', 'prefix の上限', 'num'],
+        ['search.merge_trial_pages', 'まとめて取得を試行するページ数', 'num'],
+        ['listing.reuse', '一覧の保持', 'check', { text: '取得した Blob の一覧を一定時間保持し、次の検索で再利用する' }],
+        ['listing.ttl_minutes', '一覧を保持する時間', 'num', { unit: '分' }],
+        ['listing.max_items', '保持する一覧の上限', 'num', { unit: '件' }],
+      ],
+    },
+    {
+      id: 'startup', title: '起動と終了', items: [
         ['exit.when_closed', '自動の終了', 'check', { text: '本ツールの画面（ブラウザのタブ）をすべて閉じた場合に、本ツールを終了する（実行中のジョブ・検索がある場合は、完了後に終了します）' }],
         ['exit.wait_seconds', '終了までの時間', 'num', { unit: '秒（画面をすべて閉じてから）' }],
-        ['__tutorial', 'チュートリアル', 'tutorial'],
         ['__other_browser', '別のブラウザで開く', 'other_browser'],
+      ],
+    },
+    {
+      id: 'help', title: 'ヘルプ', items: [
+        ['__tutorial', 'チュートリアル', 'tutorial'],
+        ['__docs', 'ドキュメント', 'docs'],
       ],
     },
     {
@@ -184,8 +217,7 @@ function sections(session) {
         ['log.max_files', 'ログを保存する数', 'num', { unit: '日分' }],
         ['log.console', 'コンソールの表示', 'check', { text: '本ツールを起動したウィンドウ（コンソール）にもログを表示する' }],
         ['log.console_level', 'コンソールのログのレベル', 'select', { options: [['DEBUG', 'DEBUG'], ['INFO', 'INFO'], ['WARNING', 'WARNING'], ['ERROR', 'ERROR']] }],
-        ['history.max_entries', '検索履歴の上限', 'num', { unit: '件' }],
-        ['__reset', '', 'reset'],
+        ['__reset', '設定の初期化', 'reset'],
       ],
     },
   ];
@@ -272,6 +304,12 @@ export async function render(ctx) {
         fields.set(key, { el, get: () => el.value, set: (v) => { el.value = v; } });
         return row(label, el);
       }
+      case 'sound': {
+        // 通知音の種類（v1.8.7）: 選んだ音を、保存する前に再生して確かめられます
+        const el = select(opt.options, '', { onchange: () => updateDirty(), 'aria-label': label });
+        fields.set(key, { el, get: () => el.value, set: (v) => { el.value = v; } });
+        return row(label, [el, button('完了の音を再生', () => chime('ok', el.value)), button('エラーの音を再生', () => chime('warn', el.value))], { inline: true });
+      }
       case 'radios': {
         const wrap = h('div', { class: 'radios', role: 'radiogroup', 'aria-label': label });
         const inputs = opt.options.map(([v, text]) => {
@@ -346,8 +384,11 @@ export async function render(ctx) {
         // 別のブラウザで開く（v1.7.2）: 起動コード付きの URL（1 回だけ・60 秒間有効）を表示します
         return row(label, [button('URL を表示', () => import('../parts/other-browser.js').then((m) => m.openOtherBrowserDialog())),
           h('div', { class: 'muted', text: 'この画面を、既定のブラウザ以外のブラウザで開くための URL を表示します。' })]);
+      case 'docs':
+        return row(label, [button('ドキュメントを開く', () => window.open('/docs/index.html', '_blank', 'noopener')),
+          h('div', { class: 'muted', text: '本ツールの使い方やトラブルシューティングのドキュメントを、新しいタブで開きます。' })]);
       case 'reset':
-        return row('', button('設定を既定に戻す', async () => {
+        return row(label, button('設定を既定に戻す', async () => {
           const ok = await confirmDialog({ title: '設定を既定に戻しますか', body: 'すべての設定を既定値に戻します。保存されているプロキシのパスワードも削除されます。', okText: '既定に戻す' });
           if (!ok) return;
           const r = await api.post('/api/v1/settings/reset', {});
@@ -403,7 +444,7 @@ export async function render(ctx) {
     return nodes;
   };
 
-  const secs = sections(session);
+  const secs = sections();
   const toc = h('nav', { class: 'settings-toc', 'aria-label': '設定の節' });
   // 幅が狭いときは、左の目次の代わりに、ページの見出しの下に節を横に並べます（v1.7.4）
   const chips = h('nav', { class: 'settings-chips', 'aria-label': '設定の節' });
