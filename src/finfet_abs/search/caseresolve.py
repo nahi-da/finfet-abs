@@ -140,6 +140,7 @@ class Narrowed:
     rest: str  # たどった階層より後ろのパスパターン
     levels: int  # たどった階層の数
     requests: int
+    miss: dict | None = None  # 一致する階層がなかった場所（paths が空のとき）: {level, at, seen}
 
 
 def _split_levels(inner: str) -> list[str]:
@@ -246,7 +247,9 @@ def narrow(pattern: str, compile_level: Callable[[str], object], walk: Callable[
             break
         nxt = sorted(set(nxt))
         if not nxt:
-            return Narrowed(found.head, [], "", done + 1, requests)
+            seen = sorted({ch for c in paths for ch in walk(found.head + c) if ch.endswith("/")})
+            miss = {"level": seg[:-1], "at": found.head + paths[0], "seen": seen[:5], "more": max(0, len(seen) - 5)}
+            return Narrowed(found.head, [], "", done + 1, requests, miss)
         if len(nxt) > max_candidates:
             break
         paths = nxt

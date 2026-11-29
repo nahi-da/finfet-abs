@@ -82,12 +82,14 @@ def populate(backend: MemoryBackend, total: int = 30000, *, now: datetime | None
         k += 1
     add("stexample01", "am-securityevent", blobs)
     # リソースログ（Blob の読み取り）: ストレージアカウント3つ × 1時間ごと
+    # 表記は実環境で確かめた形（v1.8.4）: ストレージアカウントのログは ARM の表記（subscriptions/…/resourceGroups/…）で、
+    # リソースグループ名は作成時のまま（rg-example）。Key Vault などのログ（下）は、すべて大文字の形です
     for acct in ("stexample01", "stexample02", "stexample03"):
         blobs = []
         for k in range(hours if acct != "stexample03" else hours // 2):
             t = now - timedelta(hours=k)
-            name = (f"resourceId=/SUBSCRIPTIONS/{SUB}/RESOURCEGROUPS/RG-EXAMPLE/PROVIDERS/MICROSOFT.STORAGE/"
-                    f"STORAGEACCOUNTS/{acct.upper()}/BLOBSERVICES/DEFAULT/y={t:%Y}/m={t:%m}/d={t:%d}/h={t:%H}/m=00/PT1H.json")
+            name = (f"resourceId=/subscriptions/{SUB.lower()}/resourceGroups/rg-example/providers/Microsoft.Storage/"
+                    f"storageAccounts/{acct}/blobServices/default/y={t:%Y}/m={t:%m}/d={t:%d}/h={t:%H}/m=00/PT1H.json")
             blobs.append(_blob(rnd, name, t, writing=(k == 0)))
         add(acct, "insights-logs-storageread", blobs)
     # Key Vault の監査ログ

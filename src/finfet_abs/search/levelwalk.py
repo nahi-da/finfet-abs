@@ -55,6 +55,7 @@ class Walked:
     prefixes: list[str]
     requests: int
     levels: int  # 一覧でたどった階層の数
+    miss: dict | None = None  # 一致する階層がなかった場所（prefixes が空のとき）: {level, at, seen, more}
 
 
 def split_levels(pattern: str) -> list[str]:
@@ -270,7 +271,9 @@ def narrow(planner: Planner, walk: Callable[[str], list[str]], *, start: list[st
         nxt = sorted({p + ch for p, chs in zip(paths, lists) for ch in chs
                       if ch.endswith("/") and m.match(ch[:-1]) is not None})
         if not nxt:
-            return Walked([], requests, walked + 1)
+            seen = sorted({ch for chs in lists for ch in chs if ch.endswith("/")})
+            miss = {"level": planner.levels[i][:-1], "at": paths[0], "seen": seen[:5], "more": max(0, len(seen) - 5)}
+            return Walked([], requests, walked + 1, miss)
         if len(nxt) > planner.max_paths:
             break
         paths = nxt

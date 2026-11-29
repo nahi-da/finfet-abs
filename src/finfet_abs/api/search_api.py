@@ -121,12 +121,18 @@ def register(router, app) -> None:
         """既知の形式の入力（サブスクリプション ID・リソースグループ・リソース名など）の値を、接続先のコンテナーの
         階層の名前からたどって取得します（v1.8.2。依頼者の依頼 2026-11-29（3））。入力済みの値は、その値で絞り込みます。
 
-        結果: inputs = {入力の名前: {values, complete}}、container（たどったコンテナー）。たどれない入力は含めません。
+        選択の入力（リソースの種類など）は、fixed（画面で選び直したもの）に含まれなければ、Azure にある階層に一致する
+        選択肢を調べて選びます（v1.8.4。依頼 2026-11-29（6）: 既定の「ストレージアカウント（Blob）」のままだと、
+        Application Gateway などのログが 0 件になっていた）。
+
+        結果: inputs = {入力の名前: {values, complete}}、selects = {入力の名前: {matches, chosen}}、container、
+        from_container。たどれない入力は含めません。
         """
         body = req.json()
         fid = req.params["fid"]
         target = dict(body.get("target") or {})
         given = {k: str(v or "").strip() for k, v in (body.get("inputs") or {}).items()}
+        fixed = {str(x) for x in body.get("fixed") or []}
         # コンテナー名から分かる入力（ログのカテゴリなど）で、空欄のものを補います（画面にも返して入力します）
         from_container = {k: v for k, v in formats.suggest_inputs(fid, str(target.get("container") or "")).items()
                           if not given.get(k) and k != "container"}
@@ -137,26 +143,84 @@ def register(router, app) -> None:
             raise AppError("FORMAT_INPUT", str(exc), extra={"field": exc.field}) from None
         container = b["container"] or str(target.get("container") or "")
         f = formats.get(fid) or {}
-        names = [i["name"] for i in f.get("inputs", [])
-                 if i.get("kind") != "select" and not i.get("container_only") and not given.get(i["name"])
-                 and (i.get("var", i["name"]) in b["variables"])]
         cancel = threading.Event()
         holder: dict = {}
 
         def run():
-            from ..search import suggest
-            if not container or not names or not target.get("storage_account"):
-                return {"inputs": {}, "container": container, "from_container": from_container}
+            from ..search import caseresolve, suggest
+            if not container or not target.get("storage_account"):
+                return {"inputs": {}, "selects": {}, "container": container, "from_container": from_container}
             ct = container_ref({**target, "container": container})
-            variables = b["variables"]
-            out: dict = {}
+            conn = s["limits"].request if "limits" in s else nullcontext
+            seen: dict[str, list[str]] = {}
+            lock = threading.Lock()
+
+            def walk(prefix: str) -> list[str]:
+                """階層の名前（同じ prefix は 1 回だけ取得します）。"""
+                if cancel.is_set():
+                    raise suggest.Cancelled()
+                with lock:
+                    if prefix in seen:
+                        return seen[prefix]
+                with conn():
+                    out = s["backend"].walk_prefixes(ct, prefix, 5000)
+                with lock:
+                    seen[prefix] = out
+                return out
+
+            def exists(values: dict) -> bool | None:
+                """その入力で作ったパスパターンの、大文字・小文字を区別しない部分に一致する階層があるか（分からなければ None）。"""
+                try:
+                    bb = formats.build(fid, values)
+                except formats.FormatInputError:
+                    return False
+                pat = bb["path_pattern"]
+                if caseresolve.find(pat) is None:
+                    return None
+                res = caseresolve.narrow(pat, lambda src: compile_path(src, bb["variables"], ignore_case=True,
+                                                                        ctx=s["search"].ctx(), input_timezone="utc"),
+                                         walk, walk_limit=5000, max_candidates=500, max_requests=300)
+                if res is None:
+                    return None
+                if not res.paths:
+                    return False
+                # 途中で止まった（名前が多いなど）場合は、選択の部分まで確かめられていないため、分かりません
+                return None if res.rest.startswith("(?i:") else True
+
+            selects: dict = {}
+            values = dict(given)
             try:
+                # 1. 選択の入力（リソースの種類など）を、Azure にある階層に合わせて選びます
+                for d in f.get("inputs", []):
+                    if d.get("kind") != "select" or d.get("container_only") or d["name"] in fixed:
+                        continue
+                    app.events.publish("suggest.progress", {"id": holder.get("id"), "phase": "discover", "name": d["name"],
+                                                            "index": 0, "total": 0})
+                    generic = [o for o in d["options"] if "[^/]" in o["value"]]  # 「そのほか」（どの種類にも一致する形）
+                    found = {o["id"]: exists({**values, d["name"]: o["id"]}) for o in d["options"] if o not in generic}
+                    if any(v is None for v in found.values()):
+                        continue  # 確かめられない選択肢があれば、選び直しません
+                    matches = [k for k, v in found.items() if v]
+                    if not matches:
+                        matches = [o["id"] for o in generic if exists({**values, d["name"]: o["id"]}) is not False]
+                    if matches:
+                        current = values.get(d["name"]) or d.get("default") or ""
+                        chosen = current if current in matches else matches[0]
+                        values[d["name"]] = chosen
+                        selects[d["name"]] = {"matches": matches, "chosen": chosen}
+                # 2. 文字の入力（サブスクリプション ID など）の値を取得します
+                bb = formats.build(fid, values)
+                names = [i["name"] for i in f.get("inputs", [])
+                         if i.get("kind") != "select" and not i.get("container_only") and not values.get(i["name"])
+                         and (i.get("var", i["name"]) in bb["variables"])]
+                out: dict = {}
+                variables = bb["variables"]
                 for i, name in enumerate(names):
                     var = next((d.get("var", d["name"]) for d in f["inputs"] if d["name"] == name), name)
                     app.events.publish("suggest.progress", {"id": holder.get("id"), "phase": "discover", "name": name,
                                                             "index": i + 1, "total": len(names)})
                     # 既知の形式のリソース ID は「(?i:…)」で囲まれています。囲みを外し、大文字・小文字を区別せずにたどります
-                    pat, ci = suggest.strip_inline_ignorecase(b["path_pattern"])
+                    pat, ci = suggest.strip_inline_ignorecase(bb["path_pattern"])
                     segs = suggest.split_segments(pat)
                     if not segs:
                         continue
@@ -167,11 +231,13 @@ def register(router, app) -> None:
                         connection=s["limits"].request if "limits" in s else None)
                     if res is not None:
                         out[name] = {"values": res["values"][:500], "complete": res["complete"]}
+            except formats.FormatInputError as exc:
+                raise AppError("FORMAT_INPUT", str(exc), extra={"field": exc.field}) from None
             except suggest.Cancelled:
                 raise AppError("CANCELLED", "中止しました。") from None
             finally:
                 suggest_cancels.pop(holder.get("id"), None)
-            return {"inputs": out, "container": container, "from_container": from_container}
+            return {"inputs": out, "selects": selects, "container": container, "from_container": from_container}
         tid = s["tasks"].submit(run, "known-discover")
         holder["id"] = tid
         suggest_cancels[tid] = cancel

@@ -96,7 +96,8 @@ export async function render(ctx) {
     const targets = p.targets || [];
     const listed = targets.reduce((a, t) => a + (t.listed || 0), 0);
     const requests = targets.reduce((a, t) => a + (t.requests || 0), 0);
-    const hasError = targets.some((t) => t.status === 'error');
+    // 一致する階層がなかった理由などの注記（v1.8.4）も、接続先ごとの結果を開いて表示します
+    const hasError = targets.some((t) => t.status === 'error' || (t.error && t.error.note && !running));
     const head = h('div', { class: 'line' });
     if (running) {
       head.append(h('strong', { text: 'Blob を取得しています…' }), h('span', { text: `取得 ${num(listed)} 件・一致 ${num(p.matched_count ?? p.matched)} 件。検索が終わるまで、一覧は操作できません` }), h('span.push'),
@@ -124,7 +125,7 @@ export async function render(ctx) {
           h('span', { class: t.status === 'listing' ? '' : statusClass(t.status), text: st }),
           h('span', { class: 'num', text: `取得 ${num(t.listed)}` }), h('span', { class: 'num', text: `一致 ${num(t.matched)}` }), h('span', { class: 'num', text: `要求 ${num(t.requests)}` })));
         if (t.error && t.error.message) {
-          const line = h('div', { class: 'progress-err' }, h('span', { class: t.status === 'error' ? 'danger' : 'muted', text: t.error.message + (t.error.code && /^[A-Za-z]/.test(t.error.code) ? `（${t.error.code}）` : '') }));
+          const line = h('div', { class: 'progress-err' }, h('span', { class: t.status === 'error' ? 'danger' : 'muted', text: t.error.message + (t.error.code && !t.error.note && /^[A-Za-z]/.test(t.error.code) ? `（${t.error.code}）` : '') }));
           if (t.status === 'error' && !running) {
             line.append(linkButton('再試行', async () => {
               try { await api.post(`/api/v1/searches/${sid}/targets/${t.no}/retry`, {}); poll(); } catch (e) { toastError(e); }

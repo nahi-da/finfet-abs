@@ -154,6 +154,42 @@ class ListingApiTest(unittest.TestCase):
         r = self.c.post("/api/v1/pattern/analyze", {"path_pattern": r"vm-logs/{{v1}}/.*", "variables": variables, "input_timezone": "utc"})
         self.assertFalse(r.json()["walk_narrow"])
 
+    def test_0_known_format_detect_type(self) -> None:
+        # リソースの種類を、Azure にある階層から判定します（v1.8.4。依頼 2026-11-29（6））
+        kv = {"storage_account": "stexample01", "container": "insights-logs-auditevent", "auth_kind": "account_key"}
+        r = self.run_task("/api/v1/known-formats/resource-logs/discover", {"target": kv, "inputs": {"rtype": "storage-blob"}})
+        self.assertEqual(r["selects"]["rtype"], {"matches": ["keyvault"], "chosen": "keyvault"})
+        self.assertEqual(r["inputs"]["resource"]["values"], ["KV-EXAMPLE"])
+        # 画面で選び直した種類（fixed）は変えません
+        r = self.run_task("/api/v1/known-formats/resource-logs/discover",
+                          {"target": kv, "inputs": {"rtype": "storage-blob"}, "fixed": ["rtype"]})
+        self.assertEqual(r["selects"], {})
+        self.assertEqual(r["inputs"].get("resource", {}).get("values", []), [])
+        # ストレージアカウントのログ（ARM の表記）は、Blob のまま
+        st = {"storage_account": "stexample01", "container": "insights-logs-storageread", "auth_kind": "account_key"}
+        r = self.run_task("/api/v1/known-formats/resource-logs/discover", {"target": st, "inputs": {}})
+        self.assertEqual(r["selects"]["rtype"]["chosen"], "storage-blob")
+        self.assertEqual(r["inputs"]["rg"]["values"], ["rg-example"])
+
+    def test_0_miss_note(self) -> None:
+        # 種類が違うと 0 件。その理由（一致しなかった階層と、ある名前）を、接続先の結果に表示します（v1.8.4）
+        b = formats.build("resource-logs", {"category": "auditevent", "rtype": "storage-blob"})
+        b["variables"]["dt"] = {"type": "datetime", "value": {"mode": "relative", "kind": "today"}}
+        cond = {"targets": [{"storage_account": "stexample01", "endpoint_suffix": "core.windows.net",
+                             "container": "insights-logs-auditevent", "auth_kind": "account_key"}],
+                "path_pattern": b["path_pattern"], "variables": b["variables"], "input_timezone": "utc"}
+        sid = self.c.post("/api/v1/searches", {"condition": cond}).json()["search_id"]
+        end = time.time() + 30
+        while time.time() < end and self.c.get(f"/api/v1/searches/{sid}").json()["status"] == "running":
+            time.sleep(0.05)
+        st = self.c.get(f"/api/v1/searches/{sid}").json()
+        self.assertEqual((st["status"], st["matched_count"]), ("completed", 0))
+        t = st["targets"][0]
+        self.assertEqual(t["status"], "completed")
+        self.assertTrue(t["error"]["note"])
+        self.assertIn("「PROVIDERS/」の下に、パスパターンの「Microsoft.Storage」に一致する名前がありません", t["error"]["message"])
+        self.assertIn("MICROSOFT.KEYVAULT/", t["error"]["message"])
+
     def test_1_suggest_values_from_names(self) -> None:
         # 前の変数（日時）が「任意」でも、年の階層ではなく VM の名前を返します
         v = {"v1": {"type": "choice", "value": {"options": ["web01"], "selected": ["web01"]}},

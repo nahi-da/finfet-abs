@@ -261,6 +261,9 @@ dialog.dlg .dlg-body .td-split > section.td-pane { margin-top: 0; padding-top: v
 .progress-grid { display: grid; grid-template-columns: minmax(200px, max-content) max-content repeat(3, max-content); column-gap: var(--sp-6); margin-top: var(--sp-2); }
 .progress-row { display: contents; }
 .progress-err { grid-column: 1 / -1; display: flex; gap: var(--sp-3); align-items: center; margin-bottom: var(--sp-1); }
+/* 長い注記（v1.8.4: 一致しなかった階層の理由）で、表の幅が広がらないように、注記の幅を列の幅に含めず折り返します */
+.progress-err { contain: inline-size; flex-wrap: wrap; }
+.progress-err > span { min-width: 0; overflow-wrap: anywhere; }
 
 /* ---- 検索履歴（4.7） */
 .two-line-cell { display: flex; flex-direction: column; min-width: 0; color: var(--text); }
