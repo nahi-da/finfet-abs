@@ -339,7 +339,7 @@ details.more[open] summary { margin-bottom: var(--sp-2); }
   .targets-head { display: none; }
   .targets-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) max-content;
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
     gap: var(--sp-1) var(--sp-2);
     padding: var(--sp-2) var(--sp-1) var(--sp-2) var(--sp-3);
     border: 1px solid var(--line);
@@ -347,15 +347,34 @@ details.more[open] summary { margin-bottom: var(--sp-2); }
     background: var(--bg-raised);
   }
   .targets-row > div { padding: 0; }
-  .targets-row > div:nth-child(1) { grid-column: 1; grid-row: 1; align-self: center; font-weight: 600; overflow-wrap: anywhere; }
+  .targets-row > div:nth-child(1) { grid-column: 1 / 3; grid-row: 1; align-self: center; font-weight: 600; overflow-wrap: anywhere; }
   .targets-row > div:nth-child(2) { grid-column: 1 / -1; grid-row: 2; padding-right: var(--sp-2); }
   .targets-row > div:nth-child(2) .input { width: 100%; max-width: none; }
-  .targets-row > div:nth-child(3) { grid-column: 1 / -1; grid-row: 3; }
-  .targets-row > div:nth-child(4) { grid-column: 1 / -1; grid-row: 4; min-height: 0; }
-  .targets-row > div:nth-child(5) { grid-column: 2; grid-row: 1; }
+  /* v1.8.1（依頼者の意見: 認証と [テスト] が縦に積まれて見た目が良くない）: 認証と [テスト] を 1 行に並べます */
+  .targets-row > div:nth-child(3) { grid-column: 1; grid-row: 3; align-self: center; }
+  .targets-row > div:nth-child(4) { grid-column: 2 / -1; grid-row: 3; min-height: 0; flex-wrap: wrap; padding-right: var(--sp-2); }
+  .targets-row > div:nth-child(5) { grid-column: 3; grid-row: 1; }
   .targets-note { margin-top: 0; padding: 0 var(--sp-3); }
-  .target-test { max-width: 100%; white-space: normal; }
+  .target-test { flex: 1 1 10em; max-width: 100%; white-space: normal; contain: none; }
 }
+
+/* 接続先の認証（v1.8.1。依頼者の依頼 2026-11-29（2））: Entra ID とアクセスキーのスライドスイッチ */
+.auth-ctl { display: inline-flex; align-items: center; gap: var(--sp-2); white-space: nowrap; min-height: var(--tap-small); }
+.auth-opt { color: var(--text-muted); cursor: pointer; user-select: none; }
+.auth-opt.on { color: var(--text); font-weight: 600; }
+.auth-who { max-width: 8em; overflow: hidden; text-overflow: ellipsis; }
+.auth-ctl .icon-btn { margin-left: calc(-1 * var(--sp-1)); }
+.auth-switch {
+  position: relative; flex: none; width: 40px; height: 22px; padding: 0;
+  border: 1px solid var(--line-strong); border-radius: 11px; background: var(--bg-input); cursor: pointer;
+}
+.auth-switch:hover { background: var(--bg-hover); }
+.auth-knob {
+  position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--link); transition: transform .15s;
+}
+.auth-switch[aria-checked="true"] .auth-knob { transform: translateX(18px); }
+@media (prefers-reduced-motion: reduce) { .auth-knob { transition: none; } }
 
 /* ---- v1.4.0（依頼者の意見 5）: 狭い幅での配置 */
 .filter-toggle { display: none; }
@@ -404,3 +423,39 @@ details.more[open] summary { margin-bottom: var(--sp-2); }
 @media (max-width: 639px) {
   .settings-head { margin-top: calc(-1 * var(--sp-3)); padding-top: var(--sp-3); }
 }
+
+/* ---- 検索のページを画面の高さに収め、変数の欄だけをスクロールします（v1.8.1。依頼者の依頼 2026-11-29（2）） */
+/* 見出しの行に、検索の方法のタブを置きます（縦の場所を空けるため） */
+.search-head .tabs { margin: 0; border-bottom: 0; align-self: stretch; align-items: stretch; }
+.search-head .tabs a { display: flex; align-items: center; }
+@media (max-width: 999px) {
+  /* 狭い画面では、タブを見出しの下の行にします（これまでの見た目） */
+  .search-head .tabs { order: 3; flex: 1 1 100%; border-bottom: 1px solid var(--line); }
+}
+/* 幅と高さが十分な画面だけで行います。狭い・低い画面では、これまでどおりページ全体をスクロールします */
+@media (min-width: 1000px) and (min-height: 600px) {
+  main.page.search-fit { height: calc(100vh - var(--topbar-h)); height: calc(100dvh - var(--topbar-h)); min-height: 0; overflow: hidden; padding-bottom: 0; }
+  main.page.search-fit > .sticky-bottom { margin-bottom: 0; }
+  .search-fit .search-cols { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; margin-bottom: 0; }
+  .search-fit .search-cols > .search-col:first-child { flex: none; max-height: 55%; overflow: auto; }
+  .search-fit .search-cols > .vars-col { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  .search-fit .vars-sec { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding-bottom: 0; }
+  .search-fit section.part { padding-top: var(--sp-3); padding-bottom: var(--sp-3); }
+  .search-fit .vars-head { flex: none; }
+  .search-fit .vars-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; padding-bottom: var(--sp-3); overscroll-behavior: contain; }
+}
+@media (min-width: 1500px) and (min-height: 600px) {
+  /* 2 列: 変数の列を広くし（以前は 5:6）、列ごとにスクロールします */
+  .search-fit .search-cols { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 6fr); grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+  .search-fit .search-cols > .search-col:first-child { max-height: none; height: 100%; }
+  .search-fit .search-cols > .vars-col { height: 100%; min-height: 0; }
+}
+/* 節の見出しの行に置く操作（v1.8.1） */
+.sec-head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); margin-bottom: var(--sp-2); }
+.sec-head h2 { margin: 0; }
+.sec-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-left: auto; }
+.pattern-opts { margin-top: var(--sp-2); }
+.pattern-opts .prefix-line { margin-left: auto; }
+/* 接続先の表の見出しの行は、画面には表示せず、読み上げにだけ残します（v1.8.1。変数の欄の領域を広げるため。
+   ストレージアカウント・コンテナー・認証は、それぞれの欄の中身で分かります） */
+.targets-head > div { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; padding: 0; border: 0; }
