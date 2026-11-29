@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 import uuid
@@ -32,6 +33,25 @@ FLUSH_SECONDS = 1.0
 
 TARGET_LABELS = {"waiting": "待機中", "listing": "取得中", "completed": "完了", "error": "エラー", "skipped": "スキップ",
                  "cancelled": "中止"}
+
+
+def miss_note(miss: dict) -> dict:
+    """たどった階層に一致する名前がなかったときの、接続先の結果の注記（v1.8.4。依頼 2026-11-29（6））。
+
+    例: 「PROVIDERS/」の下に、パスパターンの「Microsoft.Storage」に一致する名前がありません（ある名前: MICROSOFT.NETWORK/）。
+    """
+    if not miss:
+        return {"code": "NO_MATCHING_LEVEL", "note": True, "message": "パスパターンに一致する階層がありません。"}
+    level = re.sub(r"\\(.)", r"\1", miss.get("level", ""))  # 「\.」などのエスケープを外して表示します
+    at = miss.get("at", "")
+    parent = at.rstrip("/").rsplit("/", 1)[-1] + "/" if at else "（コンテナーの先頭）"
+    seen = "、".join(miss.get("seen") or [])
+    if miss.get("more"):
+        seen += f" ほか {miss['more']} 個"
+    msg = f"「{parent}」の下に、パスパターンの「{level}」に一致する名前がありません"
+    msg += f"（ある名前: {seen}）。" if seen else "（下に階層がありません）。"
+    msg += "既知の形式の種類（リソースの種類など）や、入力した値を確かめてください。"
+    return {"code": "NO_MATCHING_LEVEL", "note": True, "message": msg, "at": at}
 
 
 class SearchRun:
@@ -285,11 +305,11 @@ class SearchService:
         except BackendError as exc:
             self._set_target(run, no, status="error", error=self._err(exc))
             return
-        if narrowed == []:
-            # たどった階層に、条件に合う名前がない: 一致する Blob はありません
+        if isinstance(narrowed, dict):
+            # たどった階層に、条件に合う名前がない: 一致する Blob はありません。その場所を、理由として表示します（v1.8.4）
             with run.lock:
                 run.targets[no]["requests"] = stats.requests
-            self._set_target(run, no, status="completed")
+            self._set_target(run, no, status="completed", error=miss_note(narrowed))
             return
         if narrowed:
             compiled.prefixes = narrowed
@@ -395,7 +415,8 @@ class SearchService:
         2. 値が決まらない階層（任意の変数・正規表現）の後ろに値の決まる部分があれば、その階層の名前を取得して
            たどります（levelwalk。v1.8.3）
 
-        戻り値: prefix の一覧。一致する階層がなければ []。たどらない場合は None（パスパターンから求めた prefix のまま）。
+        戻り値: prefix の一覧。一致する階層がなければ、その場所（caseresolve・levelwalk の miss）。たどらない場合は None
+        （パスパターンから求めた prefix のまま）。
         """
         variables = cond.get("variables") or {}
         ignore_case = bool(cond.get("ignore_case"))
@@ -420,7 +441,7 @@ class SearchService:
             if res is not None:
                 if not res.paths:
                     log.info("大文字・小文字を区別しない部分に一致する階層がありません: %s", target.container)
-                    return []
+                    return res.miss or {}
                 start = [res.head + p for p in res.paths]
                 rest = res.rest
                 case_info = f"表記の確認 {res.levels} 階層・要求 {res.requests} 回"
@@ -429,7 +450,7 @@ class SearchService:
         if walked is not None:
             if not walked.prefixes:
                 log.info("たどった階層に、条件に合う名前がありません: %s", target.container)
-                return []
+                return walked.miss or {}
             log.info("階層をたどって、一覧の取得の範囲を狭くしました: %s（%s%s 階層・要求 %s 回・prefix %s 個）", target.container,
                      f"{case_info}、" if case_info else "", walked.levels, walked.requests, len(walked.prefixes))
             return walked.prefixes

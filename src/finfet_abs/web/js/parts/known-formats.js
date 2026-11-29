@@ -76,6 +76,7 @@ export function openKnownFormats(opt = {}) {
     // ---- 入力の値を Azure から取得して補完します（v1.8.2。依頼者の依頼 2026-11-29（3）: 診断ログのサブスクリプション・
     // リソースグループの名前は、自動で取得できるはず）。値が 1 つなら入力し、複数なら候補（入力欄の一覧）にします
     const hints = {};
+    const touched = new Set(); // 画面で選び直した選択の入力
     const discoverLine = h('div', { class: 'line muted kf-discover', 'aria-live': 'polite' });
     async function discover() {
       stopDiscover();
@@ -85,6 +86,8 @@ export function openKnownFormats(opt = {}) {
       if (!names.length) return;
       // 入力済みの欄（前回に取得して入力した値を含む）は取得し直さないため、その欄の表示は残します
       for (const n of names) if (hints[n] && inputs[n] && !inputs[n].value.trim()) hints[n].textContent = '';
+      // 選択の入力は、選び直していなければ、判定し直します
+      for (const i of f.inputs) if (i.kind === 'select' && hints[i.name] && !touched.has(i.name)) hints[i.name].textContent = '';
       const vals = Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value.trim()]));
       const label = (n) => (f.inputs.find((i) => i.name === n) || {}).label || n;
       clear(discoverLine);
@@ -93,10 +96,12 @@ export function openKnownFormats(opt = {}) {
       const text = discoverLine.querySelector('.kf-discover-text');
       offDiscover = on('suggest.progress', (p) => {
         if (!p || p.phase !== 'discover' || (discoverTask && p.id !== discoverTask)) return;
-        text.textContent = `Azure から入力の候補を取得しています（${label(p.name)}。${p.index} / ${p.total}）…`;
+        text.textContent = p.total ? `Azure から入力の候補を取得しています（${label(p.name)}。${p.index} / ${p.total}）…`
+          : `Azure の階層から「${label(p.name)}」を判定しています…`;
       });
       try {
-        const r = await runTask('POST', `/api/v1/known-formats/${f.id}/discover`, { target: opt.target, inputs: vals }, (id) => { discoverTask = id; });
+        // 画面で選び直した選択（リソースの種類など）は、そのまま使います。選び直していなければ、Azure にある階層から判定します
+        const r = await runTask('POST', `/api/v1/known-formats/${f.id}/discover`, { target: opt.target, inputs: vals, fixed: [...touched] }, (id) => { discoverTask = id; });
         if (current !== f) return;
         offDiscover();
         discoverTask = null;
@@ -107,6 +112,19 @@ export function openKnownFormats(opt = {}) {
         for (const [n, v] of Object.entries(r.from_container || {})) {
           const el = inputs[n];
           if (el && !el.value.trim()) { el.value = v; filled++; }
+        }
+        // 選択の入力（リソースの種類など。v1.8.4）
+        for (const [n, sel] of Object.entries(r.selects || {})) {
+          const el = inputs[n];
+          if (!el || touched.has(n)) continue;
+          const def = f.inputs.find((i) => i.name === n) || {};
+          const name = (id) => ((def.options || []).find((o) => o.id === id) || {}).label || id;
+          if (el.value !== sel.chosen) { el.value = sel.chosen; filled++; }
+          if (hints[n]) {
+            hints[n].textContent = sel.matches.length > 1
+              ? `Azure にある種類: ${sel.matches.map(name).join('、')}（いまは「${name(sel.chosen)}」）`
+              : 'Azure の階層から判定しました';
+          }
         }
         for (const [n, res] of Object.entries(r.inputs || {})) {
           const el = inputs[n];
@@ -142,20 +160,33 @@ export function openKnownFormats(opt = {}) {
       drawList();
       clear(right);
       for (const k of Object.keys(inputs)) delete inputs[k];
+      touched.clear();
       const rows = [];
       for (const i of f.inputs) {
         let el;
         const init = (opt.formatId === f.id && opt.inputs && opt.inputs[i.name]) || '';
         if (i.kind === 'select') {
           // 選択（リソースの種類など）を変えると、パスパターンが変わるため、入力の候補を取得し直します
-          el = select(i.options.map((o) => [o.id, o.label]), init || i.default || '', { 'aria-label': i.label, onchange: () => { rebuild(); discover(); } });
+          // 画面で選び直したら、Azure からの判定では変えません。前の種類で Azure から取得して入力した値は、消して取得し直します
+          el = select(i.options.map((o) => [o.id, o.label]), init || i.default || '', {
+            'aria-label': i.label,
+            onchange: () => {
+              touched.add(i.name);
+              if (hints[i.name]) hints[i.name].textContent = '';
+              for (const [n, hEl] of Object.entries(hints)) {
+                if (hEl.textContent === 'Azure から取得しました' && inputs[n] && inputs[n].tagName !== 'SELECT') { inputs[n].value = ''; hEl.textContent = ''; }
+              }
+              rebuild();
+              discover();
+            },
+          });
         } else {
           el = textInput(init, { width: 'w-mid', 'aria-label': i.label, oninput: () => { if (hints[i.name] && hints[i.name].textContent === 'Azure から取得しました') hints[i.name].textContent = ''; rebuild(); }, list: i.suggest ? `kf-${i.name}` : null });
           if (i.suggest) right.append(h('datalist', { id: `kf-${i.name}` }, i.suggest.map((x) => h('option', { value: x }))));
         }
         inputs[i.name] = el;
         let control = el;
-        if (i.kind !== 'select' && !i.container_only) {
+        if (!i.container_only) {
           hints[i.name] = h('span', { class: 'muted kf-hint' });
           control = h('div', { class: 'kf-field' }, el, hints[i.name]);
         }
