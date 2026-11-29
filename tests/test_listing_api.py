@@ -7,6 +7,7 @@ import time
 import unittest
 from pathlib import Path
 
+from finfet_abs.azure.backend import AccountRef, AuthRef, ContainerRef
 from finfet_abs.search import formats
 from finfet_abs.services import setup_services
 
@@ -107,6 +108,51 @@ class ListingApiTest(unittest.TestCase):
         self.assertTrue(lists[1:] and all(today in pfx for pfx in lists[1:]), lists)
         self.assertTrue(any(pfx.startswith("resourceId=/subscriptions/") for pfx in lists), lists)
         self.assertTrue(any(pfx.startswith("resourceId=/SUBSCRIPTIONS/") for pfx in lists), lists)
+
+    def test_0_level_walk_search(self) -> None:
+        # VM が任意でも、日時が「今日」なら、VM ごとの今日の階層だけを取得します（v1.8.3）。結果は変わりません
+        from finfet_abs.search.pattern import compile_path
+        be = self.app.services["backend"]
+        t = ContainerRef(AccountRef("stexample01", "core.windows.net", AuthRef("account_key")), "applogs")
+        all_names, token = [], None
+        while True:
+            page = be.list_blobs_page(t, "", token, 5000)
+            all_names += [b.name for b in page.items]
+            token = page.continuation
+            if not token:
+                break
+        variables = {"v1": {"type": "string", "value": {"mode": "any"}},
+                     "dt": {"type": "datetime", "value": {"mode": "relative", "kind": "today"}}}
+        cond = {"targets": [{"storage_account": "stexample01", "endpoint_suffix": "core.windows.net", "container": "applogs",
+                             "auth_kind": "account_key"}], "path_pattern": PATTERN, "variables": variables, "input_timezone": "utc"}
+        full = compile_path(PATTERN, variables, ctx=self.app.services["search"].ctx(), input_timezone="utc")
+        expect = [n for n in all_names if full.match(n) is not None]
+        self.assertTrue(expect)
+        be.requests.clear()
+        settings = self.app.settings
+        size = settings.get("search.page_size")
+        settings.update({"search.page_size": 10})
+        try:
+            sid = self.c.post("/api/v1/searches", {"condition": cond}).json()["search_id"]
+            end = time.time() + 30
+            while time.time() < end and self.c.get(f"/api/v1/searches/{sid}").json()["status"] == "running":
+                time.sleep(0.05)
+        finally:
+            settings.update({"search.page_size": size})
+        st = self.c.get(f"/api/v1/searches/{sid}").json()
+        self.assertEqual(st["matched_count"], len(expect))
+        walks = [r[2] for r in be.requests if r[0] == "walk" and r[1] == "applogs"]
+        lists = [r[2] for r in be.requests if r[0] == "list" and r[1] == "applogs"]
+        self.assertEqual(walks, ["vm-logs/"])
+        # 最初の 1 ページは共通の prefix（vm-logs/）。その後は VM ごとの今日の階層
+        self.assertEqual(lists[0], "vm-logs/")
+        self.assertTrue(lists[1:] and all(p.count("/") >= 5 for p in lists[1:]), lists)
+        # 画面の表示: 検索のときにさらに絞り込む見込み
+        r = self.c.post("/api/v1/pattern/analyze", {"path_pattern": PATTERN, "variables": variables, "input_timezone": "utc"})
+        self.assertEqual(r.status, 200, r.text)
+        self.assertTrue(r.json()["walk_narrow"])
+        r = self.c.post("/api/v1/pattern/analyze", {"path_pattern": r"vm-logs/{{v1}}/.*", "variables": variables, "input_timezone": "utc"})
+        self.assertFalse(r.json()["walk_narrow"])
 
     def test_1_suggest_values_from_names(self) -> None:
         # 前の変数（日時）が「任意」でも、年の階層ではなく VM の名前を返します

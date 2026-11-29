@@ -18,7 +18,7 @@ from typing import Callable
 from ..azure.backend import AccountRef, AuthRef, BackendError, ContainerRef
 from ..core.clock import SYSTEM_CLOCK, Clock, to_iso
 from ..core.errors import AppError, NotFound
-from . import caseresolve
+from . import caseresolve, levelwalk
 from . import datetime_vars as dtv
 from .listing import Cancelled, LimitReached, ListingCache, ListingView, ListStats, SharedListing, list_target, normalize
 from .pattern import CompileContext, PatternError, compile_path, container_literal_prefix, expand_containers
@@ -280,20 +280,19 @@ class SearchService:
         except PatternError as exc:
             self._set_target(run, no, status="error", error={"message": exc.issues[0].message})
             return
-        if not cond.get("ignore_case"):
-            try:
-                narrowed = self._narrow_case(pattern, cond, fixed, backend, target, stats)
-            except BackendError as exc:
-                self._set_target(run, no, status="error", error=self._err(exc))
-                return
-            if narrowed == []:
-                # 大文字・小文字を区別しない部分に一致する階層がない: 一致する Blob はありません
-                with run.lock:
-                    run.targets[no]["requests"] = stats.requests
-                self._set_target(run, no, status="completed")
-                return
-            if narrowed:
-                compiled.prefixes = narrowed
+        try:
+            narrowed = self._narrow(pattern, cond, fixed, backend, target, stats)
+        except BackendError as exc:
+            self._set_target(run, no, status="error", error=self._err(exc))
+            return
+        if narrowed == []:
+            # たどった階層に、条件に合う名前がない: 一致する Blob はありません
+            with run.lock:
+                run.targets[no]["requests"] = stats.requests
+            self._set_target(run, no, status="completed")
+            return
+        if narrowed:
+            compiled.prefixes = narrowed
         hns = False
         if self.settings.get("search.exclude_adls_directories"):
             key = (account.account, account.endpoint_suffix)
@@ -388,39 +387,86 @@ class SearchService:
         log.info("一覧を取得しました: %s/%s（取得 %s 件・一致 %s 件・要求 %s 回）", account.account, container, stats.listed,
                  run.targets[no]["matched"], stats.requests)
 
-    def _narrow_case(self, pattern: str, cond: dict, fixed: dict, backend, target: ContainerRef,
-                     stats: ListStats) -> list[str] | None:
-        """先頭の大文字・小文字を区別しない部分（`(?i:…)`）の階層をたどり、実際の表記で prefix を求めます（caseresolve）。
+    def _narrow(self, pattern: str, cond: dict, fixed: dict, backend, target: ContainerRef,
+                stats: ListStats) -> list[str] | None:
+        """階層をたどって、一覧の取得の範囲（prefix）を狭くします。
 
-        戻り値: prefix の一覧。一致する階層がなければ []。たどれない場合は None（パスパターンから求めた prefix のまま）。
+        1. 先頭の大文字・小文字を区別しない部分（`(?i:…)`）の実際の表記を求めます（caseresolve。v1.8.0〜）
+        2. 値が決まらない階層（任意の変数・正規表現）の後ろに値の決まる部分があれば、その階層の名前を取得して
+           たどります（levelwalk。v1.8.3）
+
+        戻り値: prefix の一覧。一致する階層がなければ []。たどらない場合は None（パスパターンから求めた prefix のまま）。
         """
-        if "(?i:" not in pattern or caseresolve.find(pattern) is None:
-            return None
         variables = cond.get("variables") or {}
+        ignore_case = bool(cond.get("ignore_case"))
         opts = dict(input_timezone=cond.get("input_timezone", "local"), ctx=self.ctx(), fixed=fixed)
+        max_paths = self.ctx().max_prefixes
         limit = 5000
 
         def walk(prefix: str) -> list[str]:
             with (self.connection or nullcontext)():
                 stats.add(requests=1)
                 return backend.walk_prefixes(target, prefix, limit)
-        res = caseresolve.narrow(pattern, lambda src: compile_path(src, variables, ignore_case=True, **opts), walk,
-                                 walk_limit=limit)
-        if res is None:
+
+        def rest_prefixes(text: str) -> list[str]:
+            return compile_path(text, variables, **opts).prefixes
+
+        start: list[str] | None = None
+        rest = pattern
+        case_info = ""
+        if not ignore_case and "(?i:" in pattern and caseresolve.find(pattern) is not None:
+            res = caseresolve.narrow(pattern, lambda src: compile_path(src, variables, ignore_case=True, **opts), walk,
+                                     walk_limit=limit)
+            if res is not None:
+                if not res.paths:
+                    log.info("大文字・小文字を区別しない部分に一致する階層がありません: %s", target.container)
+                    return []
+                start = [res.head + p for p in res.paths]
+                rest = res.rest
+                case_info = f"表記の確認 {res.levels} 階層・要求 {res.requests} 回"
+        planner = self.planner(rest, variables, ignore_case=ignore_case, input_timezone=opts["input_timezone"], fixed=fixed)
+        walked = levelwalk.narrow(planner, walk, start=start, walk_limit=limit)
+        if walked is not None:
+            if not walked.prefixes:
+                log.info("たどった階層に、条件に合う名前がありません: %s", target.container)
+                return []
+            log.info("階層をたどって、一覧の取得の範囲を狭くしました: %s（%s%s 階層・要求 %s 回・prefix %s 個）", target.container,
+                     f"{case_info}、" if case_info else "", walked.levels, walked.requests, len(walked.prefixes))
+            return walked.prefixes
+        if start is None:
             return None
-        if not res.paths:
-            log.info("大文字・小文字を区別しない部分に一致する階層がありません: %s", target.container)
-            return []
         try:
-            rest = compile_path(res.rest, variables, **opts).prefixes if res.rest else [""]
+            tail = rest_prefixes(rest) if rest else [""]
         except PatternError:
-            rest = [""]
-        out = normalize([res.head + p + r for p in res.paths for r in rest])
-        if len(out) > self.ctx().max_prefixes:
-            out = normalize([res.head + p for p in res.paths])
-        log.info("大文字・小文字を区別しない部分の表記を確かめました: %s（%s 階層・要求 %s 回・prefix %s 個）",
-                 target.container, res.levels, res.requests, len(out))
+            tail = [""]
+        out = normalize([p + r for p in start for r in tail])
+        if len(out) > max_paths:
+            out = normalize(start)
+        log.info("大文字・小文字を区別しない部分の表記を確かめました: %s（%s・prefix %s 個）", target.container, case_info, len(out))
         return out
+
+    def planner(self, pattern: str, variables: dict, *, ignore_case: bool, input_timezone: str,
+                fixed: dict | None = None) -> levelwalk.Planner:
+        """階層をたどるかどうかを調べるもの（levelwalk.Planner）を作ります。"""
+        opts = dict(input_timezone=input_timezone, ctx=self.ctx(), fixed=fixed)
+        # 変数をすべて任意にしたもの（たどる効果の判定に使います）
+        relaxed = {n: ({"type": "datetime", "path_timezone": (d or {}).get("path_timezone", "utc"), "value": {"mode": "any"}}
+                       if (d or {}).get("type") == "datetime" else {"type": "string", "value": {"mode": "any"}})
+                   for n, d in variables.items()}
+        return levelwalk.Planner(
+            pattern, lambda src: compile_path(src, variables, ignore_case=ignore_case, **opts),
+            lambda text: compile_path(text, variables, **opts).prefixes,
+            lambda text: compile_path(text, relaxed, **{**opts, "fixed": {}}).prefixes,
+            ignore_case=ignore_case, max_paths=self.ctx().max_prefixes)
+
+    def may_narrow(self, pattern: str, variables: dict, *, ignore_case: bool, input_timezone: str) -> bool:
+        """検索のときに、階層をたどって一覧の取得の範囲をさらに狭くする見込みがあるか（要求なし。画面の表示用）。"""
+        if not ignore_case and "(?i:" in pattern and caseresolve.find(pattern) is not None:
+            return True
+        try:
+            return self.planner(pattern, variables, ignore_case=ignore_case, input_timezone=input_timezone).plan_walks()
+        except Exception:  # noqa: BLE001
+            return False
 
     def _cache(self, run: SearchRun) -> ListingCache:
         if not hasattr(run, "cache"):
