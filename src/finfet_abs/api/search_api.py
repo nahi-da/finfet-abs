@@ -112,6 +112,67 @@ def register(router, app) -> None:
         except formats.FormatInputError as exc:
             raise AppError("FORMAT_INPUT", str(exc), extra={"field": exc.field}) from None
 
+    @router.post("/api/v1/known-formats/{fid}/discover")
+    def known_discover(req: Request):
+        """既知の形式の入力（サブスクリプション ID・リソースグループ・リソース名など）の値を、接続先のコンテナーの
+        階層の名前からたどって取得します（v1.8.2。依頼者の依頼 2026-11-29（3））。入力済みの値は、その値で絞り込みます。
+
+        結果: inputs = {入力の名前: {values, complete}}、container（たどったコンテナー）。たどれない入力は含めません。
+        """
+        body = req.json()
+        fid = req.params["fid"]
+        target = dict(body.get("target") or {})
+        given = {k: str(v or "").strip() for k, v in (body.get("inputs") or {}).items()}
+        # コンテナー名から分かる入力（ログのカテゴリなど）で、空欄のものを補います（画面にも返して入力します）
+        from_container = {k: v for k, v in formats.suggest_inputs(fid, str(target.get("container") or "")).items()
+                          if not given.get(k) and k != "container"}
+        given.update(from_container)
+        try:
+            b = formats.build(fid, given)
+        except formats.FormatInputError as exc:
+            raise AppError("FORMAT_INPUT", str(exc), extra={"field": exc.field}) from None
+        container = b["container"] or str(target.get("container") or "")
+        f = formats.get(fid) or {}
+        names = [i["name"] for i in f.get("inputs", [])
+                 if i.get("kind") != "select" and not i.get("container_only") and not given.get(i["name"])
+                 and (i.get("var", i["name"]) in b["variables"])]
+        cancel = threading.Event()
+        holder: dict = {}
+
+        def run():
+            from ..search import suggest
+            if not container or not names or not target.get("storage_account"):
+                return {"inputs": {}, "container": container, "from_container": from_container}
+            ct = container_ref({**target, "container": container})
+            variables = b["variables"]
+            out: dict = {}
+            try:
+                for i, name in enumerate(names):
+                    var = next((d.get("var", d["name"]) for d in f["inputs"] if d["name"] == name), name)
+                    app.events.publish("suggest.progress", {"id": holder.get("id"), "phase": "discover", "name": name,
+                                                            "index": i + 1, "total": len(names)})
+                    # 既知の形式のリソース ID は「(?i:…)」で囲まれています。囲みを外し、大文字・小文字を区別せずにたどります
+                    pat, ci = suggest.strip_inline_ignorecase(b["path_pattern"])
+                    segs = suggest.split_segments(pat)
+                    if not segs:
+                        continue
+                    res = suggest.walk_values(
+                        s["backend"], ct, segs, var,
+                        lambda src: compile_path(src, variables, ctx=s["search"].ctx(), input_timezone="utc", ignore_case=ci),
+                        max_requests=100, time_limit=20, cancel=cancel, ignore_case=ci,
+                        connection=s["limits"].request if "limits" in s else None)
+                    if res is not None:
+                        out[name] = {"values": res["values"][:500], "complete": res["complete"]}
+            except suggest.Cancelled:
+                raise AppError("CANCELLED", "中止しました。") from None
+            finally:
+                suggest_cancels.pop(holder.get("id"), None)
+            return {"inputs": out, "container": container, "from_container": from_container}
+        tid = s["tasks"].submit(run, "known-discover")
+        holder["id"] = tid
+        suggest_cancels[tid] = cancel
+        return json_response({"task_id": tid}, 202)
+
     @router.post("/api/v1/known-formats/suggest-inputs")
     def known_suggest_inputs(req: Request):
         body = req.json()
@@ -316,13 +377,15 @@ def register(router, app) -> None:
                 from ..search.listing import normalize
                 if all(listing.lookup(lkey, p) is not None for p in normalize(compiled.prefixes or [""])):
                     return from_listing()
-                segs = suggest.split_segments(pattern)
+                pat, ci = suggest.strip_inline_ignorecase(pattern)
+                ci = ci or opts["ignore_case"]
+                segs = suggest.split_segments(pat)
                 res = None
                 if segs:
                     res = suggest.walk_values(
                         s["backend"], ct, segs, name,
-                        lambda src: compile_path(src, variables, ctx=s["search"].ctx(), **opts),
-                        cancel=cancel, connection=s["limits"].request if "limits" in s else None,
+                        lambda src: compile_path(src, variables, ctx=s["search"].ctx(), **{**opts, "ignore_case": ci}),
+                        cancel=cancel, ignore_case=ci, connection=s["limits"].request if "limits" in s else None,
                         progress=lambda d: publish({"phase": "walk", **d}))
                 if res is None:
                     return from_listing()

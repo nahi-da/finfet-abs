@@ -254,6 +254,28 @@ class InferApiTest(unittest.TestCase):
 
 
 
+class AzureNamesTest(unittest.TestCase):
+    """診断ログのリソース ID の部分の変数の名前（v1.8.2。依頼 2026-11-29（3））。"""
+
+    def test_resource_id_parts(self) -> None:
+        names = []
+        for sub in ("00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002"):
+            for rg in ("RG-WEB", "RG-DB"):
+                for res in ("stweb01", "stdb01"):
+                    names.append((f"resourceId=/SUBSCRIPTIONS/{sub}/RESOURCEGROUPS/{rg}/PROVIDERS/MICROSOFT.STORAGE/"
+                                  f"STORAGEACCOUNTS/{res}/BLOBSERVICES/DEFAULT/y=2026/m=11/d=01/h=00/m=00/PT1H.json", 1))
+        c = infer.infer(names)[0]
+        self.assertIn("/SUBSCRIPTIONS/{{sub}}/RESOURCEGROUPS/{{rg}}/", c["pattern"])
+        self.assertIn("/STORAGEACCOUNTS/{{resource}}/", c["pattern"])
+        v = c["variables"]
+        self.assertEqual((v["sub"]["label"], v["rg"]["label"], v["resource"]["label"]), ("サブスクリプション ID", "リソースグループ", "リソース名"))
+        self.assertEqual(v["rg"]["value"]["options"], ["RG-DB", "RG-WEB"])
+
+    def test_other_paths_keep_names(self) -> None:
+        names = [(f"vm-logs/{vm}/app.log", 1) for vm in ("web01", "web02", "db01")]
+        c = infer.infer(names)[0]
+        self.assertEqual(list(c["variables"]), ["v1"])
+
 class QuickScanTest(unittest.TestCase):
     """クイックスキャン（v1.8.0 で作り直し。依頼 2026-11-29 の 5）。"""
 

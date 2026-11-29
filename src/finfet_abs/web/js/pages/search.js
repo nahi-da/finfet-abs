@@ -355,7 +355,10 @@ export async function render(ctx) {
     if (formatId && container) {
       try { inputs = (await api.post('/api/v1/known-formats/suggest-inputs', { id: formatId, container })).inputs; } catch { inputs = {}; }
     }
-    const b = await openKnownFormats({ formatId, inputs });
+    // 入力の補完に使う接続先（v1.8.2）: 形式の提案のあった接続先、なければ最初の接続先
+    const ts = toCondition().targets;
+    const target = (container && ts.find((t) => t.container === container)) || ts.find((t) => t.container) || ts[0] || null;
+    const b = await openKnownFormats({ formatId, inputs, target });
     if (!b) return;
     state.path_pattern = b.path_pattern;
     for (const [k, v] of Object.entries(b.variables)) state.variables[k] = { ...v, touched: true };
@@ -429,7 +432,11 @@ export async function render(ctx) {
   };
   // 変数の欄でマウスのボタンを押している間も、描き直しを待ちます（押している間に描き直すと、
   // ボタンが作り直されて押したことにならないため。打った後の解析は 300 ミリ秒後に描き直します）
-  varsSec.addEventListener('pointerdown', () => {
+  varsSec.addEventListener('pointerdown', (e) => {
+    // プルダウン（select）は除きます。押すとブラウザーの一覧が開き、一覧の上で離した pointerup はページに届かないため、
+    // 押している状態のまま残り、次にどこかをクリックするまで描き直されませんでした（依頼 2026-11-29（3）の 1:
+    // 「任意」・「次のうちいずれか」などを変えても、クリックしないと画面に反映されない）
+    if (e.target.closest && e.target.closest('select')) return;
     pointerInVars = true;
     const done = () => {
       window.removeEventListener('pointerup', done, true);
@@ -438,6 +445,10 @@ export async function render(ctx) {
     };
     window.addEventListener('pointerup', done, true);
     window.addEventListener('pointercancel', done, true);
+  }, true);
+  // プルダウンで値を選んだときは、押している状態を解いてから（変更の処理より先に）描き直せるようにします
+  varsSec.addEventListener('change', (e) => {
+    if (e.target.tagName === 'SELECT') pointerInVars = false;
   }, true);
   varsSec.addEventListener('focusout', (e) => {
     if (e.target === dtInput) dtInput = null;

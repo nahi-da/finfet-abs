@@ -368,25 +368,34 @@ def _pattern_of(g: Group) -> tuple[str, dict]:
     variables: dict[str, dict] = {}
     n_choice = 0
     prev_lit = None  # 直前の階層が 1 種類の値の 1 項目だけのとき、その文字（選択肢の変数の表示名に使います）
+    lits: list[str] = []  # これまでの、1 種類の値だけの階層の文字（Azure のリソース ID の形かを調べます）
     for sk, st in zip(g.key, g.stats):
         prev, prev_lit = prev_lit, None
         whole = len(sk) == 1  # 階層の全体が 1 つの項目
         out: list[str] = []
+        seg_lit: str | None = ""  # 階層の全体が文字だけなら、その文字
         for k, s in zip(sk, st):
+            lit_part = k[2:] if k.startswith("L:") else None
             if k.startswith("D:"):
+                seg_lit = None
                 _, var, fmt = k.split(":")
                 out.append("{{" + f"{var}={fmt}" + "}}")
                 variables.setdefault(var, {"type": "datetime"})
                 continue
-            if k.startswith("L:"):
-                out.append(escape(k[2:]))
+            if lit_part is not None:
+                out.append(escape(lit_part))
+                if seg_lit is not None:
+                    seg_lit += lit_part
                 continue
             vals = list(s.values)
             if not s.overflow and len(vals) == 1:
                 out.append(escape(vals[0]))
+                if seg_lit is not None:
+                    seg_lit += vals[0]
                 if whole:
                     prev_lit = vals[0]
                 continue
+            seg_lit = None
             if s.digits and (s.overflow or len(vals) > MAX_DIGIT_CHOICES):
                 # 数字だけの項目で、値の種類が多いもの（連番など）は \d の形にします
                 lens = {len(v) for v in vals}
@@ -400,10 +409,16 @@ def _pattern_of(g: Group) -> tuple[str, dict]:
                 if any(c == "" for c in core):
                     pre, core = "", vals
                 n_choice += 1
-                name = _choice_name(pre, n_choice, variables)
+                az = _azure_part(prev, lits) if whole and not pre else None
+                if az and az[0] not in variables:
+                    name = az[0]
+                else:
+                    name = _choice_name(pre, n_choice, variables)
                 opts = sorted(set(core), key=_natural)
                 variables[name] = {"type": "choice", "value": {"options": opts, "selected": list(opts)}}
-                if whole and not pre and prev and len(prev) <= 32 and "=" not in prev:
+                if az:
+                    variables[name]["label"] = az[1]
+                elif whole and not pre and prev and len(prev) <= 32 and "=" not in prev:
                     variables[name]["label"] = prev
                 out.append(escape(pre) + "{{" + name + "}}")
                 continue
@@ -416,6 +431,7 @@ def _pattern_of(g: Group) -> tuple[str, dict]:
                     pre, suf = "", ""
                 out.append(escape(pre) + "[^/]+" + escape(suf))
         segs_out.append("".join(out))
+        lits.append(seg_lit if seg_lit is not None else "/")  # 文字だけでない階層（「/」は階層の名前にならないため、印に使います）
     return "/".join(segs_out), variables
 
 
@@ -449,6 +465,27 @@ def _cut_key(p: str) -> str:
 
 
 _IDENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]{0,31})=$")
+
+
+#: Azure のリソース ID（/subscriptions/{id}/resourceGroups/{名前}/providers/{名前空間}/{種類}/{名前}）の部分の、
+#: 変数の名前と表示名（v1.8.2。依頼者の依頼 2026-11-29（3）: 診断ログのサブスクリプション・リソースグループを補完する）。
+#: 名前は、既知の形式（data/known_formats.json）の入力の名前に合わせます
+_AZURE_PARTS = {"subscriptions": ("sub", "サブスクリプション ID"), "resourcegroups": ("rg", "リソースグループ"),
+                "tenants": ("tenant", "テナント ID")}
+
+
+def _azure_part(prev: str | None, lits: list[str]) -> tuple[str, str] | None:
+    """直前の階層の文字から、Azure のリソース ID の部分なら (変数の名前, 表示名)。"""
+    if not prev:
+        return None
+    hit = _AZURE_PARTS.get(prev.lower())
+    if hit:
+        return hit
+    # providers/{名前空間}/{種類}/{名前}: 種類の次の階層はリソース名です
+    low = [x.lower() for x in lits]
+    if len(low) >= 3 and low[-3] == "providers" and low[-1] == prev.lower():
+        return ("resource", "リソース名")
+    return None
 
 
 def _choice_name(prefix: str, n: int, used: dict) -> str:
