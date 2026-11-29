@@ -46,6 +46,24 @@ def compute(regex: str, flags: int = 0, limit: int = 32) -> list[str]:
     return normalize(prefixes)
 
 
+def exact(regex: str, limit: int = 32) -> list[str] | None:
+    """正規表現に一致する文字列が有限で、すべてを列挙できれば、その一覧を返します（levelwalk で使います。v1.8.3）。
+
+    大文字・小文字を区別しない部分や、範囲・繰り返しなどがあれば None。flags は付けずに解析します
+    （大文字・小文字を区別しない検索では、呼び出し側で、大文字・小文字のある文字を含む値を除きます）。
+    """
+    if _p is None:
+        return None
+    try:
+        parsed = _p.parse(regex, 0)
+        values, stopped = _walk(list(parsed), [""], max(1, limit))
+    except Exception:  # noqa: BLE001
+        return None
+    if stopped or len(values) > limit:
+        return None
+    return sorted(set(values))
+
+
 def normalize(prefixes: list[str]) -> list[str]:
     """重複と、ほかの prefix で始まる prefix を除きます。"""
     out: list[str] = []

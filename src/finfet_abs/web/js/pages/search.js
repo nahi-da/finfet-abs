@@ -688,9 +688,9 @@ export async function render(ctx) {
       const shown = res.prefixes.length === 1 ? res.prefixes[0] : commonPrefix(res.prefixes);
       prefixLine.textContent = `一覧の取得の範囲: ${shown} で始まる Blob${res.prefixes.length > 1 ? `（${res.prefixes.length} 種類）` : ''}`;
     }
-    // 大文字・小文字を区別しない部分（既知の形式の resourceId= の後など）は、検索のときに実際の表記を確かめて、
-    // さらに絞り込みます（v1.8.3）
-    if (prefixLine.textContent && res.case_narrow) prefixLine.textContent += '。大文字・小文字を区別しない部分は、検索のときに Azure の実際の表記を確かめて、さらに絞り込みます';
+    // 大文字・小文字を区別しない部分（既知の形式の resourceId= の後など）や、値が決まらない階層（任意の変数など）は、
+    // 検索のときに Azure の階層の名前を確かめて、さらに絞り込みます（v1.8.3）
+    if (prefixLine.textContent && res.walk_narrow) prefixLine.textContent += '（検索のときに、Azure の階層の名前を確かめて、さらに絞り込みます）';
     drawVars();
     drawTargets();
     checkListingSoon();
