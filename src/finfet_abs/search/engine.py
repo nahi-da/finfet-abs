@@ -20,7 +20,7 @@ from ..core.clock import SYSTEM_CLOCK, Clock, to_iso
 from ..core.errors import AppError, NotFound
 from . import caseresolve
 from . import datetime_vars as dtv
-from .listing import Cancelled, LimitReached, ListingCache, ListingView, ListStats, SharedListing, list_target
+from .listing import Cancelled, LimitReached, ListingCache, ListingView, ListStats, SharedListing, list_target, normalize
 from .pattern import CompileContext, PatternError, compile_path, container_literal_prefix, expand_containers
 from .sortkey import sort_key
 
@@ -273,18 +273,6 @@ class SearchService:
         target = ContainerRef(account, container)
         stats = ListStats()
         pattern = cond.get("path_pattern", "")
-        if not cond.get("ignore_case"):
-            try:
-                pattern = self._resolve_case(pattern, backend, target, stats)
-            except BackendError as exc:
-                self._set_target(run, no, status="error", error=self._err(exc))
-                return
-            if pattern is None:
-                # 大文字・小文字を区別しない部分に一致する階層がない: 一致する Blob はありません
-                with run.lock:
-                    run.targets[no]["requests"] = stats.requests
-                self._set_target(run, no, status="completed")
-                return
         try:
             compiled = compile_path(pattern, cond.get("variables") or {},
                                     ignore_case=cond.get("ignore_case", False),
@@ -292,6 +280,20 @@ class SearchService:
         except PatternError as exc:
             self._set_target(run, no, status="error", error={"message": exc.issues[0].message})
             return
+        if not cond.get("ignore_case"):
+            try:
+                narrowed = self._narrow_case(pattern, cond, fixed, backend, target, stats)
+            except BackendError as exc:
+                self._set_target(run, no, status="error", error=self._err(exc))
+                return
+            if narrowed == []:
+                # 大文字・小文字を区別しない部分に一致する階層がない: 一致する Blob はありません
+                with run.lock:
+                    run.targets[no]["requests"] = stats.requests
+                self._set_target(run, no, status="completed")
+                return
+            if narrowed:
+                compiled.prefixes = narrowed
         hns = False
         if self.settings.get("search.exclude_adls_directories"):
             key = (account.account, account.endpoint_suffix)
@@ -386,26 +388,39 @@ class SearchService:
         log.info("一覧を取得しました: %s/%s（取得 %s 件・一致 %s 件・要求 %s 回）", account.account, container, stats.listed,
                  run.targets[no]["matched"], stats.requests)
 
-    def _resolve_case(self, pattern: str, backend, target: ContainerRef, stats: ListStats) -> str | None:
-        """先頭の大文字・小文字を区別しない部分を、実際の表記に置き換えます（caseresolve）。
+    def _narrow_case(self, pattern: str, cond: dict, fixed: dict, backend, target: ContainerRef,
+                     stats: ListStats) -> list[str] | None:
+        """先頭の大文字・小文字を区別しない部分（`(?i:…)`）の階層をたどり、実際の表記で prefix を求めます（caseresolve）。
 
-        一致する階層がなければ None を返します。置き換えられない場合は、元のパスパターンを返します。
+        戻り値: prefix の一覧。一致する階層がなければ []。たどれない場合は None（パスパターンから求めた prefix のまま）。
         """
-        found = caseresolve.find(pattern)
-        if found is None:
-            return pattern
+        if "(?i:" not in pattern or caseresolve.find(pattern) is None:
+            return None
+        variables = cond.get("variables") or {}
+        opts = dict(input_timezone=cond.get("input_timezone", "local"), ctx=self.ctx(), fixed=fixed)
+        limit = 5000
 
         def walk(prefix: str) -> list[str]:
             with (self.connection or nullcontext)():
                 stats.add(requests=1)
-                return backend.walk_prefixes(target, prefix, 5000)
-        actual = caseresolve.resolve(walk, found.head, found.ci_literal)
-        if actual is None:
-            return pattern
-        if not actual:
-            log.info("大文字・小文字を区別しない部分に一致する階層がありません: %s", target.container)
+                return backend.walk_prefixes(target, prefix, limit)
+        res = caseresolve.narrow(pattern, lambda src: compile_path(src, variables, ignore_case=True, **opts), walk,
+                                 walk_limit=limit)
+        if res is None:
             return None
-        return caseresolve.apply(pattern, found, actual)
+        if not res.paths:
+            log.info("大文字・小文字を区別しない部分に一致する階層がありません: %s", target.container)
+            return []
+        try:
+            rest = compile_path(res.rest, variables, **opts).prefixes if res.rest else [""]
+        except PatternError:
+            rest = [""]
+        out = normalize([res.head + p + r for p in res.paths for r in rest])
+        if len(out) > self.ctx().max_prefixes:
+            out = normalize([res.head + p for p in res.paths])
+        log.info("大文字・小文字を区別しない部分の表記を確かめました: %s（%s 階層・要求 %s 回・prefix %s 個）",
+                 target.container, res.levels, res.requests, len(out))
+        return out
 
     def _cache(self, run: SearchRun) -> ListingCache:
         if not hasattr(run, "cache"):

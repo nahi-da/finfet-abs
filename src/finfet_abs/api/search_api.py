@@ -16,7 +16,7 @@ from ..core.clock import to_iso
 from ..core.errors import AppError, NotFound, bad_request
 from ..history.condition import clean_condition, targets_summary, variables_summary
 from ..search import datetime_vars as dtv
-from ..search import detect, formats
+from ..search import caseresolve, detect, formats
 from ..search.pattern import PatternError, compile_path, tokenize
 from ..search.prefix import compute as compute_prefix
 from ..search.results import filters_from_request
@@ -95,6 +95,8 @@ def register(router, app) -> None:
                 url_hint = None
         return json_response({
             "variables": det["variables"], "issues": issues, "merge": det["merge"], "prefixes": prefixes,
+            # 検索のときに、大文字・小文字を区別しない部分（(?i:…)）の実際の表記を確かめて、さらに絞り込むか（v1.8.3）
+            "case_narrow": bool(pattern and not issues and not body.get("ignore_case") and caseresolve.find(pattern)),
             "datetimes": datetimes,
             "literal_hint": detect.escape_non_variables(pattern) if url_hint is None and detect.looks_literal(pattern) else None,
             "url_hint": url_hint,

@@ -82,28 +82,87 @@ class CaseResolveTest(unittest.TestCase):
 
     def test_find(self) -> None:
         f = caseresolve.find(r"resourceId=/(?i:subscriptions/AB/resourceGroups/rg\-x/providers/[^/]+/x/)y=\d{4}/.*")
-        self.assertEqual((f.head, f.ci_literal), ("resourceId=/", "subscriptions/AB/resourceGroups/rg-x/providers/"))
+        self.assertEqual(f.head, "resourceId=/")
         self.assertIsNone(caseresolve.find(r"resourceId=/subscriptions/.*"))  # (?i: がない
         self.assertIsNone(caseresolve.find(r"a/(?i:x/|y/)z"))  # (?i: の中の直下の選択
         self.assertIsNone(caseresolve.find(r"a/(?i:x/)z|b"))  # 全体の選択
         self.assertIsNone(caseresolve.find(r"[ab]/(?i:x/)z"))  # 前が文字そのものでない
-        self.assertIsNone(caseresolve.find(r"a/(?i:x+/)z"))  # 量指定子
         self.assertIsNotNone(caseresolve.find(r"a/(?i:x/)z(?:1|2)"))  # 後ろの選択はかまいません
-        self.assertEqual(caseresolve.find(r"/a/(?i:x/y)").ci_literal, "x/")  # 先頭の / は取り除きます
+        self.assertEqual(caseresolve.find(r"/a/(?i:x/y)").head, "a/")  # 先頭の / は取り除きます
 
-    def test_resolve_and_apply(self) -> None:
-        tree = {"r=/": ["SUBS/", "subs/", "Other/"], "r=/SUBS/": ["AB/"], "r=/subs/": ["ab/", "cd/"],
-                "r=/SUBS/AB/": ["X/"], "r=/subs/ab/": ["x/"]}
-        walk = lambda p: tree.get(p, [])  # noqa: E731
-        self.assertEqual(caseresolve.resolve(walk, "r=/", "subs/ab/"), ["SUBS/AB/", "subs/ab/"])
-        self.assertEqual(caseresolve.resolve(walk, "r=/", "subs/zz/"), [])
-        pat = r"r=/(?i:subs/ab/x/)y/\d+"
-        f = caseresolve.find(pat)
-        out = caseresolve.apply(pat, f, caseresolve.resolve(walk, f.head, f.ci_literal))
-        self.assertEqual(out, r"r=/(?:SUBS/AB/X/|subs/ab/x/)y/\d+")
-        pat = r"r=/(?i:subs/ab/[^/]+/)y"
-        f = caseresolve.find(pat)
-        self.assertEqual(caseresolve.apply(pat, f, ["subs/ab/"]), r"r=/(?:subs/ab/)(?i:[^/]+/)y")
+    def test_split_levels(self) -> None:
+        self.assertEqual(caseresolve._split_levels(r"subs/{{sub}}/rg/[^/]+/x{2}/(?:/a/b)*/"),
+                         ["subs/", "{{sub}}/", "rg/", "[^/]+/", "x{2}/", "(?:/a/b)*/"])
+        self.assertTrue(caseresolve._single_level("{{sub}}_X"))
+        self.assertTrue(caseresolve._single_level("[^/]+"))
+        self.assertFalse(caseresolve._single_level("{{r}}(?:/[^/]+/[^/]+)*"))  # 複数の階層にわたる
+
+    TREE = {"r=/": ["SUBS/", "subs/", "Other/", "file.json"], "r=/SUBS/": ["AB/", "CD/"], "r=/subs/": ["ab/"],
+            "r=/SUBS/AB/": ["RG/"], "r=/SUBS/CD/": ["RG/"], "r=/subs/ab/": ["rg/"],
+            "r=/SUBS/AB/RG/": ["X/"], "r=/SUBS/CD/RG/": ["Y/"], "r=/subs/ab/rg/": ["x/"]}
+
+    def narrow(self, pat: str, variables: dict | None = None, **kw):
+        calls = []
+
+        def walk(p: str) -> list[str]:
+            calls.append(p)
+            return self.TREE.get(p, [])
+        res = caseresolve.narrow(pat, lambda src: compile_path(src, variables or {}, ignore_case=True, ctx=CTX), walk,
+                                 walk_limit=kw.pop("walk_limit", 5000), **kw)
+        return res, calls
+
+    def test_narrow_literal(self) -> None:
+        res, _ = self.narrow(r"r=/(?i:subs/ab/rg/x/)y=\d{4}/.*")
+        self.assertEqual((res.head, res.paths, res.rest), ("r=/", ["SUBS/AB/RG/X/", "subs/ab/rg/x/"], r"y=\d{4}/.*"))
+        res, _ = self.narrow(r"r=/(?i:subs/zz/)y")
+        self.assertEqual(res.paths, [])  # 一致する階層がない
+
+    def test_narrow_variables(self) -> None:
+        # 任意の変数の階層も、名前をすべて残してたどります（v1.8.3）
+        anyv = {"sub": {"type": "string", "value": {"mode": "any"}}}
+        res, _ = self.narrow(r"r=/(?i:subs/{{sub}}/rg/)y", anyv)
+        self.assertEqual((res.paths, res.rest), (["SUBS/AB/RG/", "SUBS/CD/RG/", "subs/ab/rg/"], "y"))
+        # 値を指定した変数は、その値（大文字・小文字を区別しない）の階層だけ
+        one = {"sub": {"type": "string", "value": {"mode": "one_of", "match": "exact", "values": [{"value": "cd", "enabled": True}]}}}
+        res, _ = self.narrow(r"r=/(?i:subs/{{sub}}/rg/[^/]+/)y", one)
+        self.assertEqual(res.paths, ["SUBS/CD/RG/Y/"])
+
+    def test_narrow_stops(self) -> None:
+        anyv = {"sub": {"type": "string", "value": {"mode": "any"}}}
+        # 候補が上限を超える階層の手前で止め、残りを rest に残します
+        res, _ = self.narrow(r"r=/(?i:subs/{{sub}}/rg/)y", anyv, max_candidates=2)
+        self.assertEqual((res.paths, res.rest, res.levels), (["SUBS/", "subs/"], "(?i:{{sub}}/rg/)y", 1))
+        # 一覧を最後まで取得できない階層では止めます（取りこぼさないため）
+        res, _ = self.narrow(r"r=/(?i:subs/{{sub}}/rg/)y", anyv, walk_limit=4)
+        self.assertIsNone(res)
+        # 要求の上限
+        res, calls = self.narrow(r"r=/(?i:subs/{{sub}}/rg/)y", anyv, max_requests=2)
+        self.assertEqual((res.paths, len(calls)), (["SUBS/", "subs/"], 1))
+        # 複数の階層にわたる部分の手前で止めます
+        res, _ = self.narrow(r"r=/(?i:subs/{{sub}}(?:/[^/]+/[^/]+)*/)y", anyv)
+        self.assertEqual((res.paths, res.rest), (["SUBS/", "subs/"], "(?i:{{sub}}(?:/[^/]+/[^/]+)*/)y"))
+
+    def test_narrow_invariant(self) -> None:
+        # 求めた prefix と残りの prefix をつないだものは、パスパターンに一致するすべての名前を含みます
+        names = ["r=/SUBS/AB/RG/X/y=2026/a", "r=/SUBS/CD/RG/Y/y=2026/b", "r=/subs/ab/rg/x/y=2026/c", "r=/Other/z"]
+        tree: dict[str, set] = {}
+        for n in names:
+            parts = n.split("/")
+            for k in range(1, len(parts)):
+                pre = "/".join(parts[:k]) + "/"
+                rest = "/".join(parts[k:])
+                tree.setdefault(pre, set()).add(rest.split("/")[0] + ("/" if "/" in rest else ""))
+        anyv = {"sub": {"type": "string", "value": {"mode": "any"}}, "v": {"type": "string", "value": {"mode": "any"}}}
+        pat = r"r=/(?i:subs/{{sub}}/rg/{{v}}/)y=2026/[a-z]"
+        res = caseresolve.narrow(pat, lambda src: compile_path(src, anyv, ignore_case=True, ctx=CTX),
+                                 lambda p: sorted(tree.get(p, [])), walk_limit=5000)
+        rest = compile_path(res.rest, anyv, ctx=CTX).prefixes
+        pres = [res.head + p + r for p in res.paths for r in rest]
+        full = compile_path(pat, anyv, ctx=CTX)
+        for n in names:
+            if full.match(n) is not None:
+                self.assertTrue(any(n.startswith(p) for p in pres), (n, pres))
+        self.assertTrue(all(p.endswith("y=2026/") for p in pres), pres)
 
 
 class ListingTest(unittest.TestCase):
