@@ -220,21 +220,44 @@ def register(router, app) -> None:
                 break
         return out, complete, oldest
 
-    def relaxed_compile(body: dict, names: set[str], *, any_datetime: bool):
-        """names の変数を任意（日時の変数は any_datetime なら任意の日時）にしてコンパイルします。"""
+    def relax(variables: dict, n: str, *, any_datetime: bool = True) -> None:
+        v = variables.get(n) or {}
+        if v.get("type") == "datetime":
+            if any_datetime:
+                variables[n] = {**v, "value": {"mode": "any"}}
+        else:
+            variables[n] = {"type": "string", "value": {"mode": "any"}}
+
+    def relaxed_variables(body: dict, names: set[str], *, any_datetime: bool) -> dict:
+        """names の変数を任意（日時の変数は any_datetime なら任意の日時）にした変数の定義。
+
+        ほかの変数の指定に誤りがある場合（「次のうちいずれか」の値がない、など）は、その変数も任意にします
+        （v1.8.0。以前は「パスパターンまたは変数の指定に誤りがあります。」となり、候補を取得できませんでした）。
+        パスパターンそのものの誤りは、その内容を示します。
+        """
         variables = {k: dict(v) for k, v in (body.get("variables") or {}).items()}
         for n in names:
-            v = variables.get(n) or {}
-            if v.get("type") == "datetime":
-                if any_datetime:
-                    variables[n] = {**v, "value": {"mode": "any"}}
-            else:
-                variables[n] = {"type": "string", "value": {"mode": "any"}}
-        try:
-            return compile_path(str(body.get("path_pattern") or ""), variables, ignore_case=bool(body.get("ignore_case")),
-                                input_timezone=body.get("input_timezone") or "local", ctx=s["search"].ctx())
-        except PatternError:
-            raise bad_request("パスパターンまたは変数の指定に誤りがあります。") from None
+            relax(variables, n, any_datetime=any_datetime)
+        pattern = str(body.get("path_pattern") or "")
+        for _ in range(len(variables) + 1):
+            try:
+                compile_path(pattern, variables, ignore_case=bool(body.get("ignore_case")),
+                             input_timezone=body.get("input_timezone") or "local", ctx=s["search"].ctx())
+                return variables
+            except PatternError as exc:
+                bad = {i.name for i in exc.issues if i.name and i.name in variables}
+                # 書式などパスパターン側の誤り（位置のある誤り）は、任意にしても直らないため、そのまま示します
+                if not bad or any(i.pos is not None for i in exc.issues):
+                    raise bad_request(f"パスパターンまたは変数の指定に誤りがあります: {exc.issues[0].message}") from None
+                for n in bad:
+                    relax(variables, n)
+        raise bad_request("パスパターンまたは変数の指定に誤りがあります。")
+
+    def relaxed_compile(body: dict, names: set[str], *, any_datetime: bool):
+        """names の変数を任意（日時の変数は any_datetime なら任意の日時）にしてコンパイルします。"""
+        variables = relaxed_variables(body, names, any_datetime=any_datetime)
+        return compile_path(str(body.get("path_pattern") or ""), variables, ignore_case=bool(body.get("ignore_case")),
+                            input_timezone=body.get("input_timezone") or "local", ctx=s["search"].ctx())
 
     def iso_or_none(t: float | None) -> str | None:
         return to_iso(datetime.fromtimestamp(t, timezone.utc)) if t else None
@@ -253,10 +276,25 @@ def register(router, app) -> None:
             raise bad_request("パスパターンに誤りがあります。")
         if not any(t.kind == "var" and t.name == name for t in tokens):
             raise bad_request("変数がパスパターンに含まれていません。")
-        compiled = relaxed_compile(body, {name}, any_datetime=False)
+        variables = relaxed_variables(body, {name}, any_datetime=False)
+        pattern = str(body.get("path_pattern") or "")
+        opts = dict(ignore_case=bool(body.get("ignore_case")), input_timezone=body.get("input_timezone") or "local")
+        compiled = compile_path(pattern, variables, ctx=s["search"].ctx(), **opts)
+        cancel = threading.Event()
+        holder: dict = {}
 
-        def run():
-            items, complete, oldest = held_or_fetch(target, compiled.prefixes, max_requests=20)
+        def publish(d: dict) -> None:
+            app.events.publish("suggest.progress", {"id": holder.get("id"), **d})
+
+        def from_listing():
+            """保持した一覧（または、名前の順に最大 20 回の要求で取得した一覧）から取り出します。"""
+            last = [0.0]
+
+            def progress(n: int, requests: int) -> None:
+                if time.monotonic() - last[0] >= 0.5:
+                    last[0] = time.monotonic()
+                    publish({"phase": "list", "names": n, "requests": requests})
+            items, complete, oldest = held_or_fetch(target, compiled.prefixes, max_requests=20, progress=progress)
             values: dict[str, None] = {}
             for b in items:
                 m = compiled.match(b.name)
@@ -265,9 +303,47 @@ def register(router, app) -> None:
                     if len(values) >= 1000:
                         complete = False
                         break
-            return {"values": sorted(values), "complete": complete, "prefixes": compiled.prefixes[:8],
+            return {"values": sorted(values), "complete": complete, "method": "list", "names": len(items),
                     "fetched_at": iso_or_none(oldest)}
-        return task(run, "suggest-values")
+
+        def run():
+            from ..search import suggest
+            try:
+                # 保持した一覧があれば、それを使います（Azure への要求なし）
+                listing = s["search"].shared_listing()
+                ct = container_ref(target)
+                lkey = ct.key + s["search"].listing_extra(target, False)
+                from ..search.listing import normalize
+                if all(listing.lookup(lkey, p) is not None for p in normalize(compiled.prefixes or [""])):
+                    return from_listing()
+                segs = suggest.split_segments(pattern)
+                res = None
+                if segs:
+                    res = suggest.walk_values(
+                        s["backend"], ct, segs, name,
+                        lambda src: compile_path(src, variables, ctx=s["search"].ctx(), **opts),
+                        cancel=cancel, connection=s["limits"].request if "limits" in s else None,
+                        progress=lambda d: publish({"phase": "walk", **d}))
+                if res is None:
+                    return from_listing()
+                return {**res, "method": "walk"}
+            except suggest.Cancelled:
+                raise AppError("CANCELLED", "中止しました。") from None
+            finally:
+                suggest_cancels.pop(holder.get("id"), None)
+        tid = s["tasks"].submit(run, "suggest-values")
+        holder["id"] = tid
+        suggest_cancels[tid] = cancel
+        return json_response({"task_id": tid}, 202)
+
+    suggest_cancels: dict[str, threading.Event] = {}
+
+    @router.post("/api/v1/suggest/values/{tid}/cancel")
+    def suggest_values_cancel(req: Request):
+        ev = suggest_cancels.get(req.params["tid"])
+        if ev is not None:
+            ev.set()
+        return json_response({"ok": ev is not None})
 
     @router.post("/api/v1/pattern/scan")
     def pattern_scan(req: Request):

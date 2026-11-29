@@ -423,10 +423,11 @@ export async function render(ctx) {
         drafts: { get: (k) => drafts.get(`${n}|${k}`) || '', set: (k, x) => drafts.set(`${n}|${k}`, x) },
         onInputTimezone: (tz) => { state.input_timezone = tz; save(); drawVars(); analyze(); },
         onRemove: () => { delete state.variables[n]; save(); drawVars(); },
-        fetchCandidates: state.targets.length ? async () => {
-          const r = await runTask('POST', '/api/v1/suggest/values', { target: state.targets[0], name: n, path_pattern: state.path_pattern, variables: toCondition().variables, input_timezone: state.input_timezone });
-          return r.values;
-        } : null,
+        // [Azure から候補を取得]: 結果（values・complete・method）を返します。onStart には処理の ID を渡します（進み具合と中止）
+        fetchCandidates: state.targets.length ? (onStart) => runTask('POST', '/api/v1/suggest/values', {
+          target: toCondition().targets[0], name: n, path_pattern: state.path_pattern, variables: toCondition().variables,
+          ignore_case: state.ignore_case, input_timezone: state.input_timezone,
+        }, onStart) : null,
         shiftHint: state.shift && def.type === 'datetime' && def.value?.mode === 'period' ? () => shiftToToday(def) : null,
         scanAll: state.targets.length ? () => scanAll(n) : null,
       });
