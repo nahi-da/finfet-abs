@@ -89,6 +89,13 @@ export function isRedrawing() { return redrawing > 0; }
 export function redrawKeeping(root, draw) {
   const x = window.scrollX;
   const y = window.scrollY;
+  // 枠の中でスクロールする部分（v1.8.1: 検索のページの変数の欄など）の位置も保ちます。
+  // 描き直すと中身が一時的に短くなり、位置が先頭に戻るため
+  const boxes = [];
+  for (let p = root; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+    if (p.scrollTop || p.scrollLeft) boxes.push([p, p.scrollTop, p.scrollLeft]);
+  }
+  for (const e of root.querySelectorAll('[data-keep-scroll]')) boxes.push([e, e.scrollTop, e.scrollLeft]);
   const a = document.activeElement;
   let key = null;
   let sel = null;
@@ -104,6 +111,9 @@ export function redrawKeeping(root, draw) {
       el.focus({ preventScroll: true });
       if (sel) { try { el.setSelectionRange(...sel); } catch { /* 選択の範囲がない種類の入力欄 */ } }
     }
+  }
+  for (const [e, top, left] of boxes) {
+    if (e.isConnected && (e.scrollTop !== top || e.scrollLeft !== left)) { e.scrollTop = top; e.scrollLeft = left; }
   }
   if (window.scrollX !== x || window.scrollY !== y) window.scrollTo(x, y);
 }

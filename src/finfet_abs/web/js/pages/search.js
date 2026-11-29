@@ -106,7 +106,7 @@ export async function render(ctx) {
     toastError(e);
   }
 
-  const head = h('div', { class: 'page-head' }, h('h1', { text: '検索' }),
+  const head = h('div', { class: 'page-head search-head' }, h('h1', { text: '検索' }),
     h('div', { class: 'actions' },
       linkButton('新しい条件', async () => {
         if (state.path_pattern || state.targets.length) {
@@ -129,7 +129,9 @@ export async function render(ctx) {
   const tabs = h('nav', { class: 'tabs', 'aria-label': '検索の方法' },
     h('a', { href: '/search', 'aria-current': urlsTab ? null : 'page', text: 'パスパターンで検索' }),
     h('a', { href: '/search/urls', 'aria-current': urlsTab ? 'page' : null, text: 'URL で指定' }));
-  root.append(head, tabs);
+  // 検索の方法のタブは、見出しの行に置きます（v1.8.1。依頼者の依頼: 変数の欄の領域を広げる）
+  head.insertBefore(tabs, head.querySelector('.actions'));
+  root.append(head);
 
   async function recentMenu(anchor) {
     const res = await api.get('/api/v1/searches');
@@ -145,10 +147,19 @@ export async function render(ctx) {
     return;
   }
 
+  // 広い画面では、ページを画面の高さに収め、変数の欄だけをスクロールします（v1.8.1。依頼者の依頼 2026-11-29（2））。
+  // 高さの足りない画面とスマートフォンでは、これまでどおりページ全体をスクロールします（pages.css の .search-fit）
+  root.classList.add('search-fit');
+  ctx.onLeave(() => root.classList.remove('search-fit'));
+
   // ---------------------------------------------------------------- 接続先
   const targetsSec = h('section', { class: 'part targets-sec' });
   const patternSec = h('section', { class: 'part' });
-  const varsSec = h('section', { class: 'part' });
+  // 変数の欄: 見出しの行（スクロールしない）と、変数の一覧（スクロールする枠）。
+  // 枠は描き直しても作り直さず、中身だけを入れ替えます（スクロールの位置を保つため。dom.js の redrawKeeping）
+  const varsHead = h('div', { class: 'vars-head' });
+  const varsScroll = h('div', { class: 'vars-scroll', 'data-keep-scroll': '' });
+  const varsSec = h('section', { class: 'part vars-sec' }, varsHead, varsScroll);
   const searchBtn = button('検索', () => startSearch(), { primary: true });
   // 一覧の保持（v1.6.0）: 保持した一覧を使う場合に、取得した時刻と [最新の情報に更新] を示します
   const listingLine = h('span', { class: 'line muted listing-line' });
@@ -167,14 +178,8 @@ export async function render(ctx) {
 
   function drawTargetsNow() {
     clear(targetsSec);
-    targetsSec.append(h('h2', { text: '接続先' }));
-    if (state.targets.length) {
-      const grid = h('div', { class: 'targets', role: 'table' },
-        h('div', { class: 'targets-head', role: 'row' }, ...['ストレージアカウント', 'コンテナー', '認証', '', ''].map((t) => h('div', { role: 'columnheader', text: t }))));
-      state.targets.forEach((t, i) => grid.append(...targetRow(t, i)));
-      targetsSec.append(grid);
-    }
-    targetsSec.append(h('div', { class: 'line' }, addButton('接続先を追加', async () => {
+    // [接続先を追加] は見出しの行に置きます（v1.8.1。変数の欄の領域を広げるため。以前は一覧の下）
+    const addBtn = addButton('接続先を追加', async () => {
       const added = await openAddTargetDialog({ initialContainer: state.pendingContainer || '' });
       if (added && added.length) {
         for (const t of added) {
@@ -185,7 +190,16 @@ export async function render(ctx) {
         drawTargets();
         analyze();
       }
-    })));
+    });
+    targetsSec.append(h('div', { class: 'sec-head' }, h('h2', { text: '接続先' }), h('div', { class: 'sec-tools' }, addBtn)));
+    if (state.targets.length) {
+      const grid = h('div', { class: 'targets', role: 'table' },
+        h('div', { class: 'targets-head', role: 'row' }, ...['ストレージアカウント', 'コンテナー', '認証', '', ''].map((t) => h('div', { role: 'columnheader', text: t }))));
+      state.targets.forEach((t, i) => grid.append(...targetRow(t, i)));
+      targetsSec.append(grid);
+    } else {
+      targetsSec.append(h('p', { class: 'muted', text: '検索するコンテナーを、[接続先を追加] で追加します。' }));
+    }
   }
 
   function targetRow(t, i) {
@@ -202,11 +216,7 @@ export async function render(ctx) {
       inp.addEventListener('focus', () => loadContainerSuggestions(t, listId));
       contCell = h('div', { role: 'cell' }, inp, h('datalist', { id: listId }));
     }
-    const authLink = h('button', {
-      type: 'button', class: `link-btn${t.auth_kind && t.resolved !== false ? '' : ' warn'}`, title: t.auth_detail || '認証方式を選択',
-      onclick: () => chooseAuth(i),
-    }, t.auth_kind && t.resolved !== false ? `${t.auth_label || t.auth_kind}${t.account ? `（${t.account.split('@')[0]}）` : ''}` : [h('span', { class: 'icon icon-warn' }), '認証']);
-    authLink.dataset.authIndex = String(i);
+    const authLink = authControl(t, i);
     // テストの結果は、接続先の欄を描き直しても表示を保ちます
     const shown = testResults.get(t);
     const result = h('span', { class: `${shown ? shown.cls : 'muted'} ellipsis target-test`, text: shown ? shown.text : '', title: shown ? shown.text : null });
@@ -231,6 +241,60 @@ export async function render(ctx) {
     }
     if (extra.length) out.push(h('div', { class: 'targets-note' }, ...extra));
     return out;
+  }
+
+  /**
+   * 認証の表示（v1.8.1。依頼者の依頼 2026-11-29（2）: 見た目を改善する）。
+   * サインイン中のアカウントから追加した接続先（Entra ID・アクセスキー）は、スライドスイッチで切り替えます。
+   * そのほかの認証（SAS・接続文字列・保存したアクセスキー）は、名前のボタンで認証方式の選択を開きます。
+   */
+  function authControl(t, i) {
+    if (!t.auth_kind || t.resolved === false) {
+      const b = h('button', { type: 'button', class: 'link-btn warn', title: '認証方式を選択', onclick: () => chooseAuth(i) }, h('span', { class: 'icon icon-warn' }), '認証を選択');
+      b.dataset.authIndex = String(i);
+      return b;
+    }
+    if (t.auth_kind === 'entra_user' || t.auth_kind === 'entra_key') {
+      const isKey = t.auth_kind === 'entra_key';
+      const to = (kind) => { if (kind !== t.auth_kind) switchAuth(i, kind); };
+      const who = t.account ? t.account.split('@')[0] : '';
+      const sw = h('button', {
+        type: 'button', role: 'switch', class: 'auth-switch', 'aria-checked': String(isKey),
+        'aria-label': `${t.storage_account} の認証にアクセスキーを使う`,
+        title: isKey ? 'アクセスキーで接続します（サインイン中のアカウントで、アクセスキーを取得します）' : 'Entra ID（サインイン中のユーザーアカウント）で接続します',
+        onclick: () => to(isKey ? 'entra_user' : 'entra_key'),
+      }, h('span', { class: 'auth-knob', 'aria-hidden': 'true' }));
+      sw.dataset.authIndex = String(i);
+      return h('div', { class: 'auth-ctl' },
+        h('span', { class: `auth-opt${isKey ? '' : ' on'}`, 'aria-hidden': 'true', text: 'Entra ID', onclick: () => to('entra_user') }),
+        sw,
+        h('span', { class: `auth-opt${isKey ? ' on' : ''}`, 'aria-hidden': 'true', text: 'アクセスキー', onclick: () => to('entra_key') }),
+        who ? h('span', { class: 'muted auth-who', text: who, title: t.account }) : null,
+        iconButton('more', '認証の操作', (e) => openMenu(e.currentTarget, [{ text: '認証方式を選び直す', onClick: () => chooseAuth(i) }])));
+    }
+    const b = h('button', { type: 'button', class: 'link-btn auth-name', title: t.auth_detail || '認証方式を選び直す', onclick: () => chooseAuth(i) },
+      `${t.auth_label || t.auth_kind}${t.account ? `（${t.account.split('@')[0]}）` : ''}`);
+    b.dataset.authIndex = String(i);
+    return b;
+  }
+
+  /** Entra ID とアクセスキーを切り替えます（同じアカウント・同じコンテナーで、接続先を作り直します）。 */
+  async function switchAuth(i, kind) {
+    const t = state.targets[i];
+    try {
+      const res = await api.post('/api/v1/targets/add', {
+        storage_account: t.storage_account, endpoint_suffix: t.endpoint_suffix, auth: { kind, account: t.account || null }, containers: [t.container || ''],
+      });
+      const n = res.targets[0];
+      if (state.targets[i] !== t) return;
+      state.targets[i] = { ...n, container: n.scope_container || t.container };
+      save();
+      drawTargets();
+      analyze();
+    } catch (e) {
+      toastError(e);
+      drawTargets();
+    }
   }
 
   async function loadContainerSuggestions(t, listId) {
@@ -316,12 +380,16 @@ export async function render(ctx) {
   });
   const patternErr = h('div', { class: 'field-error', hidden: true, role: 'alert' });
   const hint = h('div', { class: 'line', hidden: true });
-  const prefixLine = h('div', { class: 'muted' });
+  const prefixLine = h('span', { class: 'muted prefix-line' });
   const icWarn = h('span', { class: 'warn', text: '一覧の取得範囲を絞り込めないため、Blob の件数が多い場合は時間がかかります', hidden: !state.ignore_case });
   const ic = checkbox('大文字・小文字を区別しない', state.ignore_case, (on) => { state.ignore_case = on; icWarn.hidden = !on; save(); analyze(); });
-  patternSec.append(h('h2', { text: 'パスパターン' }), pi.el, patternErr, hint,
-    h('div', { class: 'line' }, linkButton('既知の形式から作成', () => fromKnown(null)), linkButton('パスパターンを自動生成', () => fromNames()), menuButton('履歴から', (e) => historyMenu(e.currentTarget)), ic, icWarn),
-    prefixLine);
+  // パスパターンを作るボタンは見出しの行に、大文字・小文字の区別と一覧の取得の範囲は入力欄の下の 1 行に置きます
+  // （v1.8.1。変数の欄の領域を広げるため。以前は、ボタンとチェックボックスの行と、範囲の行の 2 行）
+  patternSec.append(
+    h('div', { class: 'sec-head' }, h('h2', { text: 'パスパターン' }),
+      h('div', { class: 'sec-tools' }, linkButton('既知の形式から作成', () => fromKnown(null)), linkButton('パスパターンを自動生成', () => fromNames()), menuButton('履歴から', (e) => historyMenu(e.currentTarget)))),
+    pi.el, patternErr, hint,
+    h('div', { class: 'line pattern-opts' }, ic, icWarn, prefixLine));
 
   async function historyMenu(anchor) {
     const res = await api.get('/api/v1/history?menu=1');
@@ -393,7 +461,8 @@ export async function render(ctx) {
   }
 
   function drawVarsNow() {
-    clear(varsSec);
+    clear(varsHead);
+    clear(varsScroll);
     const headRow = h('div', { class: 'line' }, h('h2', { text: '変数' }));
     if (analysis?.merge) {
       headRow.append(h('span', { class: 'merge-hint' }, `${analysis.merge.names.join('・')} を 1 つの日時の変数にまとめられます。`,
@@ -409,7 +478,7 @@ export async function render(ctx) {
     varCount.hidden = !varCount.textContent;
     headRow.append(varCount);
     rows.clear();
-    varsSec.append(headRow);
+    varsHead.append(headRow);
     const names = Object.keys(state.variables);
     const inPattern = new Set((analysis?.variables || []).filter((v) => v.in_pattern).map((v) => v.name));
     // まとめて削除・クリア（v1.8.0。依頼者の依頼: 変数の削除がわかりにくい。一括で削除したい）
@@ -438,7 +507,7 @@ export async function render(ctx) {
     }
     if (actions.childNodes.length) headRow.append(actions);
     if (!names.length) {
-      varsSec.append(h('p', { class: 'muted', text: 'パスパターンに {{名前}} と記述すると、変数を指定できます。' }));
+      varsScroll.append(h('p', { class: 'muted', text: 'パスパターンに {{名前}} と記述すると、変数を指定できます。' }));
       return;
     }
     const formatsOf = (n) => [...state.path_pattern.matchAll(new RegExp(`\\{\\{${n}=([^{}]*)\\}\\}`, 'g'))].map((m) => m[1]);
@@ -462,7 +531,7 @@ export async function render(ctx) {
         scanAll: state.targets.length ? () => scanAll(n) : null,
       });
       rows.set(n, row);
-      varsSec.append(row);
+      varsScroll.append(row);
     }
   }
 
