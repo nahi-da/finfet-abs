@@ -231,8 +231,12 @@ dialog.dlg .dlg-body .td-split > section.td-pane { margin-top: 0; padding-top: v
 .pi-suggest { position: absolute; left: 0; top: 100%; }
 .var-row { display: grid; grid-template-columns: 10em minmax(0, 1fr) max-content; gap: var(--sp-3); padding: var(--sp-3); margin-bottom: var(--sp-2); border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); align-items: start; }
 .var-row:last-child { margin-bottom: 0; }
-.var-unused { opacity: 0.6; }
-.var-name { padding-top: 9px; overflow: hidden; text-overflow: ellipsis; }
+.var-unused > .var-name, .var-unused > .var-body { opacity: 0.6; }
+.var-name { padding-top: 9px; display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+.var-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.var-label { min-height: 0; height: 30px; padding: 2px var(--sp-2); font-size: var(--fs-small); }
+/* 変数の欄の見出しの行の、まとめて削除・クリアのボタン（v1.8.0） */
+.vars-actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .var-type { padding: 0 var(--sp-1); color: var(--text-muted); }
 .var-body { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
 .var-side { display: flex; align-items: center; gap: var(--sp-2); padding-top: 2px; }

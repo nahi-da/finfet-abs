@@ -182,7 +182,15 @@ export function variableRow(ctx) {
   d.value = d.value || { mode: 'any' };
   const changed = () => { ctx.def.touched = true; ctx.onChange(); };
   const shown = {}; // 入力中に差し替える表示（検索する期間・期間の帯）
-  const nameCell = h('div', { class: 'var-name' }, h('span', { class: 'mono', text: ctx.name }), d.label ? h('span', { class: 'muted', text: ` ${d.label}` }) : null);
+  // 表示名（v1.8.0。依頼者の依頼: 変数にラベルを付ける入力欄。以前はメニューの [表示名を付ける] から）
+  const labelIn = textInput(d.label || '', { width: 'w-full', placeholder: '表示名（任意）', 'aria-label': `${ctx.name} の表示名` });
+  labelIn.classList.add('var-label');
+  labelIn.addEventListener('input', () => {
+    d.label = labelIn.value.trim() || undefined;
+    d.touched = true;
+    (ctx.onQuietChange || ctx.onChange)();
+  });
+  const nameCell = h('div', { class: 'var-name' }, h('div', { class: 'mono var-name-text', text: ctx.name, title: ctx.name }), labelIn);
   const body = h('div', { class: 'var-body' });
   const side = h('div', { class: 'var-side' });
   const row = h('div', { class: `var-row${ctx.inPattern ? '' : ' var-unused'}` }, nameCell, body, side);
@@ -212,22 +220,13 @@ export function variableRow(ctx) {
   /** 入力欄に残っている文字を、値に加えます（検索の前）。加えた場合は true。 */
   row.commitDrafts = () => commits.map((c) => c()).some(Boolean);
 
-  const menuItems = [{ text: '表示名を付ける', onClick: () => editLabel() }];
   if (d.type === 'datetime') {
-    menuItems.push({ text: d.path_timezone === 'local' ? 'パス上の日時の基準を UTC にする' : 'パス上の日時の基準をローカル時刻にする', onClick: () => { d.path_timezone = d.path_timezone === 'local' ? 'utc' : 'local'; changed(); } });
+    const menuItems = [{ text: d.path_timezone === 'local' ? 'パス上の日時の基準を UTC にする' : 'パス上の日時の基準をローカル時刻にする', onClick: () => { d.path_timezone = d.path_timezone === 'local' ? 'utc' : 'local'; changed(); } }];
+    side.append(iconButton('more', '変数の操作', (e) => openMenu(e.currentTarget, menuItems)));
   }
-  side.append(iconButton('more', '変数の操作', (e) => openMenu(e.currentTarget, menuItems)));
+  // パスパターンに含まれない変数は、文字のボタンで削除します（v1.8.0。依頼者の意見: 削除のボタン〈×〉がわかりにくい）
   if (!ctx.inPattern) {
-    side.prepend(h('span', { class: 'muted', text: 'パスパターンに含まれていません' }), iconButton('close', '変数を削除', ctx.onRemove));
-  }
-
-  function editLabel() {
-    const inp = textInput(d.label || '', { width: 'w-mid', 'aria-label': '表示名' });
-    const dlg = openDialog({ title: `表示名（${ctx.name}）`, width: 480, body: inp });
-    const ok = () => { d.label = inp.value.trim() || undefined; dlg.close(true); changed(); };
-    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') ok(); });
-    dlg.setFoot(h('span.push'), button('キャンセル', () => dlg.close(true)), button('決定', ok, { primary: true }));
-    inp.focus();
+    side.prepend(h('span', { class: 'muted', text: 'パスパターンに含まれていません' }), removeButton('削除', ctx.onRemove, { title: `変数 ${ctx.name} を削除` }));
   }
 
   const typeSel = d.type === 'datetime' ? h('span', { class: 'var-type', text: '日時' }) : select([['string', '文字列'], ['number', '数値'], ['choice', '選択肢']], d.type || 'string', {
