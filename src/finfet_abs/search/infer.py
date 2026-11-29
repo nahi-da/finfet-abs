@@ -539,12 +539,12 @@ def collect(backend, target: ContainerRef, *, mode: str = "sample", prefix: str 
             connection: Callable[[], object] | None = None, page_size: int = 5000,
             store: Callable[..., None] | None = None, stop: threading.Event | None = None,
             on_threshold: Callable[[int, float], str] | None = None,
-            threshold: int = 100_000) -> tuple[list[tuple[str, int | None]], dict]:
+            threshold: int = 100_000, time_limit: float = 30.0,
+            workers: int = 6) -> tuple[list[tuple[str, int | None]], dict]:
     """Blob 名を集めます。戻り値は [(名前, 大きさ)] と、要求の回数・打ち切ったかの情報。
 
-    - sample: 階層ごとに、まず名前の順の一覧の 1 ページ（page_size 件。既定 5,000 件）を取ります。1 ページで終われば、その下は
-      すべて取れたので、たどりません。終わらなければ、下の階層の名前を取り、最大 per_level 件の見本（先頭・末尾・
-      等間隔）のうち、1 ページに含まれなかった階層だけを下へたどります（要求は最大 max_requests 回）
+    - sample（クイックスキャン。v1.8.0 で作り直し。_quick を参照）: 最初に名前の順の一覧を 1 ページだけ取り、
+      収まらなければ、階層の名前の一覧だけを並行してたどります（per_level は、同じ形の階層の名前のうち、下へたどる数）
     - first: 名前の順に、先頭から limit 件
     - all: すべて（limit は無視）
 
@@ -565,63 +565,13 @@ def collect(backend, target: ContainerRef, *, mode: str = "sample", prefix: str 
     page_size = max(1, min(5000, int(page_size)))  # 1 回の要求で取得する件数（設定 search.page_size。v1.5.0）
     cancel = cancel or threading.Event()
     connection = connection or nullcontext
-    progress = progress or (lambda n, r: None)
+    progress = progress or (lambda n, r, level=None: None)
     out: list[tuple[str, int | None]] = []
     info = {"requests": 0, "truncated": False, "sizes_known": True, "complete": True}
     if mode == "sample":
-        seen: set[str] = set()
-
-        def add(name: str, size: int | None) -> None:
-            if name not in seen:
-                seen.add(name)
-                out.append((name, size))
-                if size is None:
-                    info["sizes_known"] = False
-
-        stack = [(prefix, 0)]
-        while stack:
-            if cancel.is_set():
-                raise Cancelled()
-            if info["requests"] + 2 > max_requests:
-                info["truncated"] = True
-                break
-            pre, depth = stack.pop()
-            with connection():
-                page = backend.list_blobs_page(target, pre, None, page_size)
-            info["requests"] += 1
-            for b in page.items:
-                add(b.name, b.size)
-            if page.continuation is None:
-                store(pre, page.items)
-                progress(len(out), info["requests"])
-                continue
-            last = page.items[-1].name if page.items else pre
-            if page.items:
-                store(pre, page.items, last)
-            with connection():
-                children = backend.walk_prefixes(target, pre, limit=5000)
-            info["requests"] += 1
-            dirs = []
-            for c in children:
-                if not c.endswith("/"):
-                    add(pre + c, None)
-                elif not covered_by_trial(pre + c, last):
-                    dirs.append(c)
-            if depth < max_depth:
-                # 深さ優先で、見本の階層を逆の順に積みます（先頭の階層から先にたどるため）
-                for d in reversed(_spread(dirs, per_level)):
-                    stack.append((pre + d, depth + 1))
-                if len(dirs) > per_level or len(children) >= 5000:
-                    info["complete"] = False
-            elif dirs:
-                info["truncated"] = True
-            progress(len(out), info["requests"])
-            if len(out) >= 200000:
-                info["truncated"] = True
-                break
-        if info["truncated"]:
-            info["complete"] = False
-        return out, info
+        return _quick(backend, target, prefix, follow=per_level, max_depth=max_depth, max_requests=max_requests,
+                      time_limit=time_limit, workers=workers, cancel=cancel, progress=progress, connection=connection,
+                      page_size=page_size, store=store)
     cont = None
     cap = None if mode == "all" else max(1, int(limit))
     blobs: list = []
@@ -661,6 +611,152 @@ def collect(backend, target: ContainerRef, *, mode: str = "sample", prefix: str 
             if blobs:
                 store(prefix, blobs, blobs[-1].name)
             return out, info
+
+
+# ---- クイックスキャン（v1.8.0。依頼者の依頼 2026-11-29 の 5「クイックスキャンが全くクイックではない」）
+#
+# 以前は、訪れる階層ごとに名前の順の一覧を 1 ページ（既定 5,000 件。応答が数 MB）取り、下の階層を 10 件ずつ、
+# 1 つずつ順にたどっていました。年/月/日/時のように深いと、訪れる階層が増え、要求の上限（500 回）近くまで続きました。
+# ここでは、次のようにします。
+# 1. 最初に 1 ページだけ取ります（小さいコンテナーは、これですべて取れて終わります。大きさも分かります）
+# 2. 収まらなければ、階層の名前の一覧（delimiter。応答が小さい）だけで、1 階層ずつ並行してたどります
+#    - 日時らしい名前の階層（2026、11、y=2026、20261129 など）: 最初と最後の名前だけをたどります。
+#      最初の名前の下では最初の名前だけを、最後の名前の下では最後の名前だけをたどるため、期間の最初と最後が分かります
+#    - それ以外の階層（VM の名前など）: 名前を同じ形（英字・数字の並び）でまとめ、形ごとに follow 件（先頭・末尾・等間隔）
+#      だけを下へたどります。たどらなかった名前は、同じ形の、たどった名前の下の Blob 名を 1 つ借りて、名前を置き換えた
+#      Blob 名を加えます（選択肢の値にするため）
+# 3. 上限は時間（time_limit 秒）と要求の回数（max_requests 回）。超えたら、それまでの名前で生成します
+#
+# 日時らしい階層の途中は確認しないため、途中の欠けた日は見つけられません（期間の最初と最後、名前の規則には影響しません）。
+
+_DATE_ISH = re.compile(r"(?:[A-Za-z_]+=)?(\d{4}(?:-\d{2}){0,2}(?:T\d{2}(?::?\d{2}){0,2})?|\d{1,2}|\d{8}|\d{10}|\d{12}|\d{14})")
+
+
+def _shape(name: str) -> str:
+    """名前の形（英字の並び → a、数字の並び → 9）。"""
+    return re.sub(r"[A-Za-z]+", "a", re.sub(r"\d+", "9", name))
+
+
+def _date_ish(names: list[str]) -> bool:
+    """階層の名前（末尾の「/」を除く）が、すべて日時らしく、同じ形か。"""
+    if len(names) < 2 or len({_shape(n) for n in names}) != 1:
+        return False
+    for n in names:
+        m = _DATE_ISH.fullmatch(n)
+        if m is None:
+            return False
+        v = m.group(1)
+        if v.isdigit():
+            if len(v) <= 2 and int(v) > 60:
+                return False
+            if len(v) == 4 and not 1900 <= int(v) <= 2199:
+                return False
+            if len(v) >= 8 and _valid(v[:8], "%Y%m%d") is None:
+                return False
+    return True
+
+
+def _quick(backend, target: ContainerRef, prefix: str, *, follow: int, max_depth: int, max_requests: int,
+           time_limit: float, workers: int, cancel: threading.Event, progress, connection, page_size: int,
+           store) -> tuple[list[tuple[str, int | None]], dict]:
+    import bisect
+    import time as _time
+    from concurrent.futures import ThreadPoolExecutor
+
+    started = _time.monotonic()
+    follow = max(1, int(follow))
+    out: list[tuple[str, int | None]] = []
+    seen: set[str] = set()
+    info = {"requests": 0, "truncated": False, "sizes_known": True, "complete": True}
+    lock = threading.Lock()
+
+    def add(name: str, size: int | None) -> None:
+        if name not in seen:
+            seen.add(name)
+            out.append((name, size))
+            if size is None:
+                info["sizes_known"] = False
+
+    if cancel.is_set():
+        raise Cancelled()
+    with connection():
+        page = backend.list_blobs_page(target, prefix, None, page_size)
+    info["requests"] += 1
+    for b in page.items:
+        add(b.name, b.size)
+    if page.continuation is None:
+        store(prefix, page.items)
+        progress(len(out), info["requests"], 1)
+        return out, info
+    last = page.items[-1].name if page.items else prefix
+    if page.items:
+        store(prefix, page.items, last)
+    info["complete"] = False
+    progress(len(out), info["requests"], 1)
+
+    def children(pre: str) -> list[str] | None:
+        if cancel.is_set():
+            return None
+        with lock:
+            if info["requests"] >= max_requests or _time.monotonic() - started > time_limit:
+                info["truncated"] = True
+                return None
+            info["requests"] += 1
+        with connection():
+            return backend.walk_prefixes(target, pre, limit=5000)
+
+    # frontier: (階層のパス, たどる端)。端は both（最初と最後）・first・last
+    frontier: list[tuple[str, str]] = [(prefix, "both")]
+    borrow: list[tuple[str, str, str]] = []  # (親のパス, たどった名前, たどらなかった名前)
+    depth = 0
+    with ThreadPoolExecutor(max_workers=max(1, int(workers))) as pool:
+        while frontier:
+            depth += 1
+            lists = list(pool.map(lambda f: children(f[0]), frontier))
+            if cancel.is_set():
+                raise Cancelled()
+            nxt: list[tuple[str, str]] = []
+            for (pre, edge), kids in zip(frontier, lists):
+                if kids is None:
+                    continue
+                dirs: list[str] = []
+                for c in kids:
+                    if not c.endswith("/"):
+                        add(pre + c, None)
+                    elif depth > 1 or not covered_by_trial(pre + c, last):
+                        dirs.append(c[:-1])
+                if not dirs:
+                    continue
+                if depth >= max_depth:
+                    info["truncated"] = True
+                    continue
+                dirs.sort(key=_natural)
+                if _date_ish(dirs):
+                    picks = {"both": [(dirs[0], "first"), (dirs[-1], "last")], "first": [(dirs[0], "first")],
+                             "last": [(dirs[-1], "last")]}[edge]
+                    nxt += [(pre + d + "/", e) for d, e in picks]
+                    continue
+                groups: dict[str, list[str]] = {}
+                for d in dirs:
+                    groups.setdefault(_shape(d), []).append(d)
+                for members in groups.values():
+                    chosen = _spread(members, follow)
+                    nxt += [(pre + d + "/", edge) for d in chosen]
+                    picked = set(chosen)
+                    borrow += [(pre, chosen[0], d) for d in members if d not in picked]
+            frontier = nxt
+            progress(len(out), info["requests"], depth + 1)
+            if info["truncated"]:
+                break
+    # たどらなかった名前: 同じ形の、たどった名前の下の Blob 名を 1 つ借りて、名前を置き換えます
+    real = sorted(n for n, _ in out)
+    for pre, rep, d in borrow:
+        key = pre + rep + "/"
+        i = bisect.bisect_left(real, key)
+        if i < len(real) and real[i].startswith(key):
+            add(pre + d + "/" + real[i][len(key):].replace(rep, d), None)
+    progress(len(out), info["requests"], depth)
+    return out, info
 
 
 def _spread(items: list[str], k: int) -> list[str]:

@@ -253,5 +253,69 @@ class InferApiTest(unittest.TestCase):
             app.stop()
 
 
+
+class QuickScanTest(unittest.TestCase):
+    """クイックスキャン（v1.8.0 で作り直し。依頼 2026-11-29 の 5）。"""
+
+    def setUp(self) -> None:
+        from datetime import date, timedelta
+        self.be = MemoryBackend()
+        blobs = []
+        d0 = date(2026, 9, 1)
+        for i in range(40):
+            for k in range(60):
+                d = d0 + timedelta(days=k)
+                for h in range(0, 24, 6):
+                    blobs.append(BlobInfo(f"vm-logs/vm{i:02d}/{d:%Y/%m/%d}/app_{d:%Y%m%d}{h:02d}.log", size=1))
+        for sub in ("s1", "s2"):
+            for k in range(30):
+                d = d0 + timedelta(days=k)
+                blobs.append(BlobInfo(f"resourceId=/SUBSCRIPTIONS/{sub}/y={d:%Y}/m={d:%m}/d={d:%d}/PT1H.json", size=1))
+        self.n = len(blobs)
+        self.be.add_blobs("stexample01", "big", blobs)
+        self.t = ContainerRef(AccountRef("stexample01", "core.windows.net", AuthRef("account_key")), "big")
+
+    def test_few_requests_and_full_range(self) -> None:
+        # page_size を小さくして、最初の 1 ページに収まらない大きいコンテナーを模します
+        items, info = infer.collect(self.be, self.t, mode="sample", page_size=50, per_level=3)
+        self.assertLess(info["requests"], 60, info)
+        self.assertFalse(info["complete"])
+        self.assertFalse(info["truncated"])
+        self.assertLess(len(items), self.n // 20)
+        cands = {c["pattern"]: c for c in infer.infer(items)}
+        vm = next(c for p, c in cands.items() if p.startswith("vm-logs/"))
+        # VM の名前は、たどらなかったものも選択肢になります
+        choice = next(v for v in vm["variables"].values() if v["type"] == "choice")
+        self.assertEqual(choice["value"]["options"], [f"vm{i:02d}" for i in range(40)])
+        # 日時の範囲は、最初と最後をたどって分かります
+        self.assertTrue(vm["first"].startswith("2026-09-01"), vm["first"])
+        self.assertTrue(vm["last"].startswith("2026-10-30"), vm["last"])
+        self.assertIn("{{dt=", vm["pattern"])
+        rid = next(c for p, c in cands.items() if p.startswith("resourceId="))
+        self.assertTrue(rid["first"].startswith("2026-09-01") and rid["last"].startswith("2026-09-30"), rid)
+
+    def test_time_limit(self) -> None:
+        _, info = infer.collect(self.be, self.t, mode="sample", page_size=50, time_limit=0)
+        self.assertTrue(info["truncated"])
+        self.assertLessEqual(info["requests"], 1)
+
+    def test_progress_has_level(self) -> None:
+        seen = []
+        infer.collect(self.be, self.t, mode="sample", page_size=50, per_level=3,
+                      progress=lambda n, r, level=None: seen.append(level))
+        self.assertGreaterEqual(max(x for x in seen if x), 5)
+
+    def test_date_ish(self) -> None:
+        self.assertTrue(infer._date_ish(["2025", "2026"]))
+        self.assertTrue(infer._date_ish(["y=2025", "y=2026"]))
+        self.assertTrue(infer._date_ish(["01", "02", "31"]))
+        self.assertTrue(infer._date_ish(["20261128", "20261129"]))
+        self.assertTrue(infer._date_ish(["2026-11-28", "2026-11-29"]))
+        self.assertFalse(infer._date_ish(["vm01", "vm02"]))
+        self.assertFalse(infer._date_ish(["001", "120"]))
+        self.assertFalse(infer._date_ish(["70", "99"]))
+        self.assertFalse(infer._date_ish(["2026"]))
+        self.assertFalse(infer._date_ish(["12345678", "87654321"]))
+
 if __name__ == "__main__":
     unittest.main()
