@@ -177,12 +177,19 @@ class JobEngine:
     def wake(self) -> None:
         self._wake.set()
 
-    def notify(self, level: str, text: str, job_id: str | None = None, url: str | None = None) -> None:
+    def notify(self, level: str, text: str, job_id: str | None = None, url: str | None = None,
+               attention: bool = False) -> None:
         """上部のバーの「お知らせ」に残すもの（4.3.5。ジョブの開始〈v1.5.0〉、リハイドレートの完了、ジョブの終了、エラー）。
-        画面は、届いたお知らせをポップアップでも表示します（v1.5.0）。url はクリックで開くページ。"""
+        画面は、届いたお知らせをポップアップでも表示します（v1.5.0）。url はクリックで開くページ。
+
+        attention は、ジョブの終了・ダウンロードの開始待ち・エラーなど、依頼者が気付くべきもの（v1.8.6。依頼 2026-11-29（8））。
+        画面は通知音を鳴らし、画面がアクティブでなければ、Windows の通知とタスクバーの点滅でも知らせます。"""
         if url is None and job_id:
             url = f"/jobs/{job_id}"
-        self.events.publish("notify", {"level": level, "text": text, "url": url})
+        data = {"level": level, "text": text, "url": url}
+        if attention:
+            data["attention"] = True
+        self.events.publish("notify", data)
 
     def auth_problem(self, job_id: str, code: str, message: str, account: str | None = None) -> None:
         """認証が使えないことを、ジョブの一覧と詳細に表示します（3.3.9）。account はサインインが必要なアカウント（分かる場合）。"""
@@ -195,7 +202,7 @@ class JobEngine:
         self.db.execute("UPDATE jobs SET last_error_json=? WHERE id=?",
                         (json.dumps({"code": code, "message": text, "detail": message, "account": account}, ensure_ascii=False),
                          job_id))
-        self.notify("warn", f"「{self.job_name(job_id)}」: {text}", job_id)
+        self.notify("warn", f"「{self.job_name(job_id)}」: {text}", job_id, attention=True)
         self.service._publish(job_id)
 
     def clear_auth_problem(self, job_id: str) -> None:
@@ -476,7 +483,8 @@ class JobEngine:
             elif method == "rehydrate_only" and n_active - n_ready == 0:
                 if self.db.execute("UPDATE jobs SET status='waiting_download', updated_at=? WHERE id=? AND "
                                    "status='waiting_rehydrate'", (now, job_id)):
-                    self.notify("warn", f"「{row['name']}」のリハイドレートが完了しました。ダウンロードを開始できます", job_id)
+                    self.notify("warn", f"「{row['name']}」のリハイドレートが完了しました。ダウンロードを開始できます", job_id,
+                                attention=True)
             elif n_active == 0:
                 self.finish(job_id)
         self.service.recount(job_id)
@@ -492,10 +500,10 @@ class JobEngine:
                         (status, now, now, job_id))
         JobLog(self.logs_dir, job_id, self.clock).write("INFO", f"ジョブが終了しました（{STATUS_LABELS[status]}）")
         if status == "completed":
-            self.notify("ok", f"「{self.job_name(job_id)}」が完了しました", job_id)
+            self.notify("ok", f"「{self.job_name(job_id)}」が完了しました", job_id, attention=True)
         else:
             self.notify("error", f"「{self.job_name(job_id)}」は一部の Blob で失敗しました（エラー {n_err:,} 件）", job_id,
-                        url=f"/jobs/{job_id}?status=error")
+                        url=f"/jobs/{job_id}?status=error", attention=True)
         log.info("ジョブが終了しました（%s）", STATUS_LABELS[status])
         return status
 
@@ -732,7 +740,7 @@ class JobRunner(threading.Thread):
         self.log.write("INFO", STATUS_LABELS[new] + "になりました")
         if new == "waiting_download":
             self.engine.notify("warn", f"「{self.engine.job_name(self.job_id)}」のリハイドレートが完了しました。ダウンロードを開始できます",
-                               self.job_id)
+                               self.job_id, attention=True)
 
     def _job_error(self, message: str, *, pause: bool) -> None:
         now = to_iso(self.clock.now())
@@ -741,7 +749,7 @@ class JobRunner(threading.Thread):
                         (json.dumps({"message": message}, ensure_ascii=False), 1 if pause else 0, now, self.job_id))
         self.log.write("ERROR", message)
         self.engine.notify("error", f"「{self.engine.job_name(self.job_id)}」: {message}", self.job_id,
-                           url=f"/jobs/{self.job_id}/log?level=ERROR")
+                           url=f"/jobs/{self.job_id}/log?level=ERROR", attention=True)
 
     def _auth_blocked(self, rows: list, errors: dict, cur: str, back: str) -> bool:
         """認証が使えない Blob を戻し、探し直すか、ジョブを一時停止して「サインインが必要です」などを表示します（3.1.9）。

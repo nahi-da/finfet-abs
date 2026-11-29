@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 from collections import deque
 
+from ..core import winflash
 from ..core.settings import DEFAULT_CLIENT_ID
 from ..server.http import Request, json_response
 from ..version import APP_NAME, __version__
@@ -22,6 +23,20 @@ def register(router, app) -> None:
         if ev["type"] == "notify":
             notices.appendleft({"seq": ev["seq"], "at": ev["at"], **ev["data"]})
     app.events.subscribe(on_event)
+
+    # タスクバーのアイコンの点滅（v1.8.6）: 画面がアクティブでないときに、画面から呼びます。
+    # 複数のタブが同じお知らせで呼んでも、1 回だけ点滅させます
+    flashed = {"seq": 0}
+    flash_lock = threading.Lock()
+
+    @router.post("/api/v1/ui/attention")
+    def attention(req: Request):
+        seq = int((req.json() or {}).get("seq") or 0)
+        with flash_lock:
+            if seq and seq <= flashed["seq"]:
+                return json_response({"windows": 0, "skipped": True})
+            flashed["seq"] = max(flashed["seq"], seq)
+        return json_response({"windows": winflash.flash_windows()})
 
     @router.post("/api/v1/notices/read")
     def notices_read(req: Request):

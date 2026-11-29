@@ -93,27 +93,43 @@ export async function render(ctx) {
     }
   }
 
+  // 帯域の上限（v1.8.6。依頼 2026-11-29（8）: 入力中でも、2 秒ごとの更新で元の値に戻っていました。
+  // 以前は更新のたびに行を作り直していたため、欄からフォーカスが外れ、次の更新で値が書き換えられていました）。
+  // 行は 1 回だけ作り、更新では文字だけを書き換えます。欄の値は、入力して確定していない間は書き換えません
   const bwIn = textInput('', { width: 'w-num', inputmode: 'decimal', 'aria-label': '帯域の上限（MB/s）' });
   const bwNote = h('span', { class: 'muted' });
   const speedEl = h('span');
+  const checkEl = h('span', { class: 'speed-check' });
+  let bwDirty = false;
+  bwIn.addEventListener('input', () => { bwDirty = true; });
+  bwIn.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && bwDirty) { bwDirty = false; drawSpeed(); }
+  });
   bwIn.addEventListener('change', async () => {
     const v = Number(bwIn.value || 0);
     if (!(v >= 0)) { setError(bwIn, '0 以上の数値を入力してください。'); return; }
     setError(bwIn, null);
-    await api.put('/api/v1/jobs/bandwidth', { mbps: v });
+    try {
+      await api.put('/api/v1/jobs/bandwidth', { mbps: v });
+    } catch (e) { setError(bwIn, e.message); return; }
+    bwDirty = false;
     bwNote.textContent = v ? `≒ ${mbps(v)}` : '（無制限）';
   });
+  speedLine.append(speedEl, h('span', { class: 'labeled' }, h('span', { text: '帯域の上限' }), bwIn, h('span', { text: 'MB/s' })), bwNote, checkEl);
   async function drawSpeed() {
     const show = job.status === 'running' || job.status === 'waiting_rehydrate';
     speedLine.hidden = !show;
     if (!show) return;
-    const bw = await api.get('/api/v1/jobs/bandwidth');
-    if (document.activeElement !== bwIn) bwIn.value = bw.mbps ? String(bw.mbps) : '0';
-    bwNote.textContent = bw.mbps ? `≒ ${mbps(bw.mbps)}` : '（無制限）';
+    let bw;
+    try { bw = await api.get('/api/v1/jobs/bandwidth'); } catch { return; }
+    if (!bwDirty && document.activeElement !== bwIn) {
+      bwIn.value = bw.mbps ? String(bw.mbps) : '0';
+      bwNote.textContent = bw.mbps ? `≒ ${mbps(bw.mbps)}` : '（無制限）';
+    }
     speedEl.textContent = `速度 ${speed(bw.speed)}`;
-    clear(speedLine);
-    speedLine.append(speedEl, h('span', { class: 'labeled' }, h('span', { text: '帯域の上限' }), bwIn, h('span', { text: 'MB/s' })), bwNote);
-    if (job.next_check_at) speedLine.append(h('span.push'), h('span', { class: 'muted', text: `次の確認 ${timeShort(job.next_check_at)}` }), linkButton('今すぐ確認', () => action('check-now')));
+    clear(checkEl);
+    checkEl.classList.toggle('push', !!job.next_check_at);
+    if (job.next_check_at) checkEl.append(h('span', { class: 'muted', text: `次の確認 ${timeShort(job.next_check_at)}` }), ' ', linkButton('今すぐ確認', () => action('check-now')));
   }
 
   // ---------------------------------------------------------------- タブ

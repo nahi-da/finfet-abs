@@ -56,6 +56,9 @@ SCHEMA: list[Field] = [
     _b("ui.browser_notifications", False),
     # ジョブの開始・完了・エラーなどのポップアップ（依頼者の依頼。v1.5.0）
     _b("ui.activity_popups", True),
+    # ジョブの終了などの通知音と、タスクバーのアイコンの点滅（v1.8.6。依頼 2026-11-29（8））
+    _b("ui.sound", True),
+    _b("ui.taskbar_flash", True),
     _c("ui.blob_name_display", "full", "full", "common", "tail"),
     # v1.4.0: テーマ（dark・light・system）と文字の大きさ
     _c("ui.theme", "dark", "dark", "light", "system"),

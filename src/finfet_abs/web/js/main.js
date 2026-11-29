@@ -4,6 +4,7 @@ import * as api from './api.js';
 import { button, clear, h, navButton } from './dom.js';
 import * as events from './events.js';
 import { confirmDialog, infoDialog } from './parts/dialog.js';
+import { announce, setTitle as setDocTitle } from './parts/attention.js';
 import { openMenu } from './parts/menu.js';
 import { activityPopup, addNotice, lastSeq, markAllRead, notices, setNoticeHandler, toast, toastError, unreadCount } from './parts/toast.js';
 import { dateShort } from './format.js';
@@ -64,7 +65,7 @@ export function updateQuery(params) {
 }
 
 function setTitle(name) {
-  document.title = `${name} - FinFeT`;
+  setDocTitle(`${name} - FinFeT`);
 }
 
 async function renderCurrent() {
@@ -335,9 +336,8 @@ async function boot() {
     const fresh = !ev?.at || Date.now() / 1000 - ev.at < 60;
     const here = d.url && new URL(d.url, location.href).pathname === location.pathname;
     if (added !== false && fresh && !here && app.settings?.['ui.activity_popups'] !== false) activityPopup(d.level || 'info', d.text, d.url);
-    if (app.session?.notifications && 'Notification' in window && Notification.permission === 'granted' && document.hidden) {
-      try { new Notification('FinFeT', { body: d.text }); } catch { /* 通知できない環境 */ }
-    }
+    // 通知音・Windows の通知・タスクバーの点滅（v1.8.6）。以前の Windows の通知は、設定を見る場所が誤っていて、出ていませんでした
+    if (added !== false && fresh) announce(d, ev, app.settings, (url) => navigate(url));
   });
   events.on('auth.changed', (d) => setAuth(d));
   events.on('settings.changed', async (d) => {
