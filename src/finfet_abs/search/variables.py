@@ -107,7 +107,7 @@ def string_fragment(name: str, value: dict) -> str:
             return f"(?:{alts})[^/]*"
         if match == "partial":
             return f"[^/]*(?:{alts})[^/]*"
-        raise VariableError(name, f"変数「{name}」の一致方法が正しくありません。")
+        raise VariableError(name, f"変数「{name}」の値の指定の方法が正しくありません。")
     if mode == "chars":
         try:
             cls = charclass.build_class(value.get("classes") or [], value.get("extra") or "",
@@ -172,6 +172,19 @@ def number_values(value: dict, padding: int | None) -> list[str] | None:
     return None
 
 
+def _int_field(name: str, raw, label: str) -> int:
+    """数値の変数の欄の値（0 以上の整数）。空や誤りは、欄の名前を示します（v1.8.5。以前は「値が正しくありません」）。"""
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        raise VariableError(name, f"変数「{name}」の{label}を入力してください。")
+    try:
+        v = int(raw)
+    except (TypeError, ValueError):
+        raise VariableError(name, f"変数「{name}」の{label}は 0 以上の整数で入力してください。") from None
+    if v < 0:
+        raise VariableError(name, f"変数「{name}」の{label}は 0 以上の整数で入力してください。")
+    return v
+
+
 def number_fragment(name: str, value: dict, padding: int | None) -> tuple[str, Callable[[str], bool] | None]:
     """数値の変数の正規表現と、必要なら追加の判定（値の文字列 → 一致するか）。"""
     mode = (value or {}).get("mode", "any")
@@ -184,13 +197,13 @@ def number_fragment(name: str, value: dict, padding: int | None) -> tuple[str, C
         if mode == "any":
             return shape, None
         if mode == "fixed":
-            v = int(value["value"])
-            if v < 0:
-                raise ValueError
+            v = _int_field(name, value.get("value"), "値")
             return re.escape(_fmt_num(v, padding)), None
         if mode == "range":
-            start, end, step = int(value["start"]), int(value["end"]), int(value.get("step") or 1)
-            if start < 0 or end < start:
+            start = _int_field(name, value.get("start"), "範囲の開始")
+            end = _int_field(name, value.get("end"), "範囲の終了")
+            step = int(value.get("step") or 1)
+            if end < start:
                 raise VariableError(name, f"変数「{name}」の範囲の終了が開始より前です。")
             if step < 1:
                 raise VariableError(name, f"変数「{name}」の間隔は 1 以上で指定してください。")

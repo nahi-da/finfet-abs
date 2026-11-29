@@ -47,7 +47,7 @@ def build_class(classes: list[str], extra: str = "", allow_slash: bool = False) 
     if "/" in (extra or ""):
         allow_slash = True
     if not parts:
-        raise ValueError("文字の種類を 1 つ以上選択してください。")
+        raise ValueError("文字の種類を 1 つ以上選択するか、「指定した文字」を入力してください。")
     if allow_slash:
         parts.append("/")
     return "[" + "".join(parts) + "]"

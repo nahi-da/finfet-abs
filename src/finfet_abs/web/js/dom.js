@@ -86,7 +86,31 @@ let redrawing = 0;
 /** redrawKeeping で描き直している最中か（部品を取り除いたときの blur を、操作と区別するため）。 */
 export function isRedrawing() { return redrawing > 0; }
 
+// IME で変換している入力欄（v1.8.5。依頼 2026-11-29（7）: 変数の表示名の欄などで、変換が勝手に確定される）。
+// 変換中に欄を描き直すと、欄が入れ替わって変換が確定されるため、その欄を含む部分の描き直しは、変換が終わるまで待ちます
+let composing = null;
+const pendingDraws = new Map();
+document.addEventListener('compositionstart', (e) => { composing = e.target; }, true);
+document.addEventListener('compositionend', () => {
+  composing = null;
+  // 変換の確定の input の出来事を処理してから描き直します
+  setTimeout(() => {
+    if (composing) return;
+    const list = [...pendingDraws];
+    pendingDraws.clear();
+    for (const [root, draw] of list) if (root.isConnected) redrawKeeping(root, draw);
+  }, 0);
+}, true);
+
+/** IME の変換を確定するためのキーの操作か（変換中の Enter で、値の追加や保存をしないため。v1.8.5）。 */
+export function isImeKey(e) { return e.isComposing || e.keyCode === 229; }
+
+/** IME で変換している最中か（el を指定すると、その中の欄で変換しているか）。 */
+export function isComposing(el) { return !!composing && composing.isConnected && (!el || el.contains(composing)); }
+
 export function redrawKeeping(root, draw) {
+  if (isComposing(root)) { pendingDraws.set(root, draw); return; }
+  pendingDraws.delete(root);
   const x = window.scrollX;
   const y = window.scrollY;
   // 枠の中でスクロールする部分（v1.8.1: 検索のページの変数の欄など）の位置も保ちます。

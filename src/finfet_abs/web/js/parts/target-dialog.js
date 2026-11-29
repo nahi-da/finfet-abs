@@ -1,7 +1,7 @@
 // 接続先の追加のダイアログ（4.4.2.2）と、接続先の行の認証方式の選択（4.4.2.1）。
 
 import * as api from '../api.js';
-import { addButton, button, clear, debounce, h, icon, iconButton, linkButton } from '../dom.js';
+import { addButton, button, clear, debounce, h, icon, iconButton, isImeKey, linkButton } from '../dom.js';
 import { on } from '../events.js';
 import { dateShort } from '../format.js';
 import { runTask } from '../task.js';
@@ -253,7 +253,7 @@ export function openAddTargetDialog(opt = {}) {
         changed();
         draw();
       };
-      nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addByName(); } });
+      nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !isImeKey(e)) { e.preventDefault(); addByName(); } });
       const el = pane(opts.step || null, 'コンテナー', [forAcct, count],
         h('div', { class: 'td-pane-tools' }, kwBox.el, h('span', { class: 'td-bulk' }, allBtn, noneBtn)),
         msgEl, list,
@@ -414,7 +414,7 @@ export function openAddTargetDialog(opt = {}) {
         manual.value = '';
         loadContainers(n);
       };
-      manual.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addManual(); } });
+      manual.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !isImeKey(e)) { e.preventDefault(); addManual(); } });
       const left = pane('1', 'ストレージアカウント', [acctCount],
         h('div', { class: 'td-pane-tools' }, kwBox.el), acctList,
         h('div', { class: 'td-pane-foot' }, h('span', { class: 'td-foot-label', text: '一覧にないストレージアカウント' }), manual, addButton('名前で指定', addManual)));

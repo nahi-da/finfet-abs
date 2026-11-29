@@ -1,7 +1,7 @@
 // ジョブのページ（4.5）: キュー（/jobs）と終了（/jobs/ended）。
 
 import * as api from '../api.js';
-import { button, debounce, h, icon, iconButton, linkButton, navButton } from '../dom.js';
+import { button, debounce, h, icon, iconButton, isImeKey, linkButton, navButton } from '../dom.js';
 import { on } from '../events.js';
 import { dateFull, dateShort, num, size, statusClass } from '../format.js';
 import { confirmDialog, openDialog } from '../parts/dialog.js';
@@ -62,7 +62,7 @@ export function renameJob(job) {
         d.close(true);
       } catch (e) { setError(input, e.message); }
     };
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !isImeKey(e)) save(); });
     d.setFoot(h('span.push'), button('キャンセル', () => d.close(true)), button('変更', save, { primary: true }));
     input.focus();
     input.select();

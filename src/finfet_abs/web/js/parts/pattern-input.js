@@ -1,6 +1,6 @@
 // パスパターンの入力欄（4.3.8）。変数を色で、誤りの位置を下線で示します（入力欄の背後に同じ文字を描く方法）。
 
-import { clear, h } from '../dom.js';
+import { clear, h, isImeKey } from '../dom.js';
 
 /**
  * @param {Object} opt
@@ -83,7 +83,7 @@ export function patternInput(opt) {
   ta.addEventListener('blur', () => { list.hidden = true; });
   ta.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') list.hidden = true;
-    if (e.key === 'Enter' && !e.ctrlKey) e.preventDefault();
+    if (e.key === 'Enter' && !e.ctrlKey && !isImeKey(e)) e.preventDefault();
   });
   ta.addEventListener('scroll', () => { back.scrollTop = ta.scrollTop; });
   window.addEventListener('resize', render);
