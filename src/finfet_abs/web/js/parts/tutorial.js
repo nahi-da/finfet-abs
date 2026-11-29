@@ -1,5 +1,7 @@
 // チュートリアルの表示（4.12.2。v1.7.0）。説明する部品の周りを暗くし、横に吹き出しを表示します。
-// v1.7.4: 章に分け、章の初めに目的を説明します。吹き出しには章の進み具合と、いまの画面を示します。
+// v1.7.4: 章に分け、章の初めに目的を説明します。吹き出しには章の進み具合と、現在の画面を示します。
+// v1.8.0（依頼者の依頼）: 「できました」を長く表示し（[次へ] ですぐ進めます）、[戻る] でどの手順にも戻れるようにしました。
+// 戻って見ている手順（max より前）では、操作が済んだかを確かめず、[次へ] で進みます。
 // 操作が済んだら「できました」と結果を示し、説明のある手順は [次へ] を押すまで待ちます（依頼者の意見: 次の指示に移るのが早く、
 // 何をしているのか分からないまま、指示どおりに動くだけになってしまう）。
 // 手順の位置はタブごとに sessionStorage に保持し、ページを移っても続きから表示します。
@@ -62,7 +64,10 @@ export function stop() {
 
 function go(i) {
   if (i >= STEPS.length) { stop(); return; }
-  store({ i: Math.max(0, i) });
+  const cur = load() || {};
+  const n = Math.max(0, i);
+  // max: これまでに進んだ最も先の手順（[戻る] の後、そこまでは操作を求めずに [次へ] で進みます）
+  store({ i: n, max: Math.max(n, cur.max ?? cur.i ?? 0) });
   shown = { i: -1, missingSince: 0 };
   flash = { i: -1, until: 0 };
   tick();
@@ -114,8 +119,9 @@ function visible(el) {
   return r.width > 0 && r.height > 0 ? r : null;
 }
 
-/** 操作が済んだ後、「できました」を表示してから次へ進むまでの時間（ミリ秒） */
-const FLASH_MS = 900;
+/** 操作が済んだ後、「できました」を表示してから次へ進むまでの時間（ミリ秒。v1.8.0 で 0.9 秒から延ばしました。
+ * 依頼者の意見: 一瞬すぎる。吹き出しの [次へ] で、すぐに進むこともできます） */
+const FLASH_MS = 2500;
 let flash = { i: -1, until: 0 };
 
 function tick() {
@@ -124,8 +130,10 @@ function tick() {
   const i = Math.min(st.i, STEPS.length - 1);
   const step = STEPS[i];
   const now = Date.now();
-  // 段階（phase）: do = 説明と操作の指示、flash = 操作が済んだ直後、after = 操作の結果の説明（[次へ] で進みます）
+  // 段階（phase）: do = 説明と操作の指示、flash = 操作が済んだ直後、after = 操作の結果の説明（[次へ] で進みます）、
+  // review = [戻る] で戻って見ている手順（操作が済んだかを確かめず、[次へ] で進みます）
   let phase = st.after ? 'after' : 'do';
+  if (i < (st.max ?? i)) phase = 'review';
   if (phase === 'do' && flash.i === i) {
     if (now >= flash.until) { flash = { i: -1, until: 0 }; go(i + 1); return; }
     phase = 'flash';
@@ -137,7 +145,7 @@ function tick() {
       if (step.after) {
         // 操作の結果を説明し、利用者が [次へ] を押すまで待ちます（v1.7.4。すぐ次の指示に移ると、
         // 何をしたのか分からないまま進んでしまうため）
-        store({ i, after: true });
+        store({ i, after: true, max: st.max });
         phase = 'after';
       } else {
         flash = { i, until: now + FLASH_MS };
@@ -147,9 +155,14 @@ function tick() {
   }
   const hostEl = host();
   if (layer.parentNode !== hostEl) hostEl.append(layer);
-  const targetFn = phase === 'after' ? step.afterTarget : step.target;
+  // 「できました」と、戻って見ている手順では、操作の結果の部品（なければ操作した部品）を示します
+  const fns = phase === 'after' ? [step.afterTarget] : phase === 'flash' ? [step.afterTarget, step.target]
+    : phase === 'review' ? [step.target, step.afterTarget] : [step.target];
   let el = null;
-  try { el = targetFn ? targetFn() : null; } catch { el = null; }
+  for (const fn of fns) {
+    try { el = fn ? fn() : null; } catch { el = null; }
+    if (visible(el)) break;
+  }
   let rect = visible(el);
   const scrollKey = `${i}|${phase === 'after'}`;
   if (rect && shown.scrolledKey !== scrollKey) {
@@ -173,7 +186,8 @@ function tick() {
   } else {
     shown.missingSince = 0;
   }
-  const missing = phase === 'do' && !!step.target && !rect && now - shown.missingSince > MISSING_MS;
+  // 章の初めの説明（soft）は、部品がなくても [次へ] で進むため、「見つかりません」を表示しません
+  const missing = phase === 'do' && !!step.target && !step.soft && !rect && now - shown.missingSince > MISSING_MS;
   const key = `${i}|${phase}|${missing}`;
   if (shown.key !== key) {
     shown.key = key;
@@ -195,21 +209,22 @@ function chapterBar(step) {
 
 function drawBubble(i, step, missing, phase) {
   const bubble = layer.querySelector('.tut-bubble');
-  bubble.classList.toggle('tut-intro', !!step.intro && phase === 'do');
-  const prev = STEPS[i - 1];
-  const canBack = phase === 'do' && i > 0 && prev && !prev.done;
+  bubble.classList.toggle('tut-intro', !!step.intro && (phase === 'do' || phase === 'review'));
   const btns = [];
   btns.push(h('button', { type: 'button', class: 'link-btn tut-quit', text: '終了', onclick: () => stop() }));
   btns.push(h('span', { class: 'push' }));
-  if (canBack) btns.push(button('戻る', () => go(i - 1)));
-  if (phase === 'do' && step.button && !missing) {
+  // [戻る]（v1.8.0。依頼者の依頼）: どの手順・段階からでも、1 つ前の手順に戻ります
+  if (i > 0) btns.push(button('戻る', () => go(i - 1)));
+  if (phase === 'review' || phase === 'flash') {
+    btns.push(step.last ? button('チュートリアルを終了', () => stop(), { primary: true }) : button('次へ', () => go(i + 1), { primary: true }));
+  } else if (phase === 'do' && step.button && !missing) {
     btns.push(button(step.button.text, async (e) => {
       e.currentTarget.disabled = true;
       try { await step.button.run(); } catch (err) { toastError(err); }
     }, { primary: true }));
   }
-  if (phase === 'after') btns.push(button('次へ', () => go(i + 1), { primary: true }));
-  else if (phase === 'flash') { /* すぐ次へ進みます */ }
+  if (phase === 'review' || phase === 'flash') { /* 上で [次へ] を置きました */ }
+  else if (phase === 'after') btns.push(button('次へ', () => go(i + 1), { primary: true }));
   else if (step.last) btns.push(button('チュートリアルを終了', () => stop(), { primary: true }));
   else if (!step.done || missing) {
     btns.push(button('次へ', () => {
@@ -222,15 +237,21 @@ function drawBubble(i, step, missing, phase) {
     (() => {
       // 結果の説明では、操作で移った先の画面を示します
       const where = phase === 'after' && step.afterWhere ? step.afterWhere : step.where;
-      return where ? h('span', { class: 'tut-where', text: `いまの画面: ${where}` }) : null;
+      return where ? h('span', { class: 'tut-where', text: `現在の画面: ${where}` }) : null;
     })());
   const body = [];
-  if (step.intro && phase === 'do') body.push(h('div', { class: 'tut-kicker', text: step.chapter ? `第 ${step.chapter} 章` : 'はじめに' }));
+  if (step.intro && (phase === 'do' || phase === 'review')) body.push(h('div', { class: 'tut-kicker', text: step.chapter ? `第 ${step.chapter} 章` : 'はじめに' }));
   body.push(h('div', { class: 'tut-title', text: step.title }));
-  if (phase === 'do') {
+  if (phase === 'do' || phase === 'review') {
     for (const t of [].concat(step.text || [])) body.push(h('p', { class: 'tut-text', text: t }));
     if (step.list) body.push(h('ol', { class: 'tut-list' }, ...step.list.map((t) => h('li', { text: t }))));
-    if (step.action && !missing) body.push(h('div', { class: 'tut-action' }, h('span', { class: 'tut-action-label', text: '操作' }), h('span', { text: step.action })));
+    if (phase === 'review') {
+      // 戻って見ている手順: 操作は済んでいるため、操作の指示の代わりに結果の説明を示します
+      if (step.done) body.push(h('div', { class: 'tut-done' }, h('span', { class: 'tut-done-mark', 'aria-hidden': 'true', text: '✓' }), h('span', { text: '操作は済んでいます' })));
+      if (step.after) for (const t of [].concat(step.after)) body.push(h('p', { class: 'tut-text', text: t }));
+    } else if (step.action && !missing) {
+      body.push(h('div', { class: 'tut-action' }, h('span', { class: 'tut-action-label', text: '操作' }), h('span', { text: step.action })));
+    }
     if (missing) body.push(h('p', { class: 'tut-missing', text: '説明する部品が画面に見つかりません。[次へ] で先に進めます。' }));
   } else {
     body.push(h('div', { class: 'tut-done' }, h('span', { class: 'tut-done-mark', 'aria-hidden': 'true', text: '✓' }), h('span', { text: 'できました' })));

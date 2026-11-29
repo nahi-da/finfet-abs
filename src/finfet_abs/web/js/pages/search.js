@@ -1,7 +1,7 @@
 // 検索のページ（4.4）。入力の順番は 接続先 → パスパターン → 変数。検索のページに戻ると、入力はそのまま残っています。
 
 import * as api from '../api.js';
-import { addButton, button, clear, debounce, h, iconButton, linkButton, menuButton, redrawKeeping } from '../dom.js';
+import { addButton, button, clear, debounce, h, iconButton, linkButton, menuButton, redrawKeeping, removeButton } from '../dom.js';
 import { dateShort, num, size } from '../format.js';
 import { confirmDialog } from '../parts/dialog.js';
 import { openExport, openImport } from '../parts/exchange.js';
@@ -335,6 +335,11 @@ export async function render(ctx) {
   // ---------------------------------------------------------------- 変数
   const choiceFilters = new Map(); // 選択肢の変数の絞り込みの文字（行を描き直しても保つ）
   const drafts = new Map(); // 値の入力欄の、まだ値に加えていない文字（「変数の名前|欄」→ 文字。行を描き直しても保つ。Issue #61）
+  /** 削除した変数の、絞り込みの文字と入力中の文字を捨てます。 */
+  const forgetVar = (n) => {
+    choiceFilters.delete(n);
+    for (const k of [...drafts.keys()]) if (k.startsWith(`${n}|`)) drafts.delete(k);
+  };
   // 日時の入力欄（期間の開始・終了）で入力している間は、変数の欄を描き直しません。
   // Chrome は日付・時刻の部品を 1 つ変えるたびに change を出すため、描き直すとフォーカスが外れ、
   // 続けて打った数字が失われていました（「15」と打つと「1」だけ入る）。値はそのつど状態に入れ、
@@ -406,11 +411,36 @@ export async function render(ctx) {
     rows.clear();
     varsSec.append(headRow);
     const names = Object.keys(state.variables);
+    const inPattern = new Set((analysis?.variables || []).filter((v) => v.in_pattern).map((v) => v.name));
+    // まとめて削除・クリア（v1.8.0。依頼者の依頼: 変数の削除がわかりにくい。一括で削除したい）
+    const unused = analysis ? names.filter((n) => !inPattern.has(n)) : [];
+    const actions = h('span', { class: 'vars-actions' });
+    if (unused.length) {
+      actions.append(removeButton(`使われていない変数をすべて削除（${unused.length}）`, () => {
+        for (const n of unused) { delete state.variables[n]; forgetVar(n); }
+        save();
+        drawVars();
+        toast(`パスパターンに含まれていない変数を ${unused.length} 個削除しました。`);
+      }, { title: unused.join('、') }));
+    }
+    if (names.length || state.path_pattern) {
+      actions.append(removeButton('パスパターンと変数をクリア', async () => {
+        const ok = await confirmDialog({ title: 'パスパターンと変数をクリアしますか', body: 'パスパターンと、すべての変数（値の指定・表示名を含む）を消去します。接続先はそのまま残ります。', okText: 'クリア' });
+        if (!ok) return;
+        state.path_pattern = '';
+        state.variables = {};
+        choiceFilters.clear();
+        drafts.clear();
+        pi.value = '';
+        save();
+        analyze();
+      }));
+    }
+    if (actions.childNodes.length) headRow.append(actions);
     if (!names.length) {
       varsSec.append(h('p', { class: 'muted', text: 'パスパターンに {{名前}} と記述すると、変数を指定できます。' }));
       return;
     }
-    const inPattern = new Set((analysis?.variables || []).filter((v) => v.in_pattern).map((v) => v.name));
     const formatsOf = (n) => [...state.path_pattern.matchAll(new RegExp(`\\{\\{${n}=([^{}]*)\\}\\}`, 'g'))].map((m) => m[1]);
     for (const n of names) {
       const def = state.variables[n];
@@ -422,11 +452,12 @@ export async function render(ctx) {
         choiceFilter: { get: () => choiceFilters.get(n) || '', set: (f) => choiceFilters.set(n, f) },
         drafts: { get: (k) => drafts.get(`${n}|${k}`) || '', set: (k, x) => drafts.set(`${n}|${k}`, x) },
         onInputTimezone: (tz) => { state.input_timezone = tz; save(); drawVars(); analyze(); },
-        onRemove: () => { delete state.variables[n]; save(); drawVars(); },
-        fetchCandidates: state.targets.length ? async () => {
-          const r = await runTask('POST', '/api/v1/suggest/values', { target: state.targets[0], name: n, path_pattern: state.path_pattern, variables: toCondition().variables, input_timezone: state.input_timezone });
-          return r.values;
-        } : null,
+        onRemove: () => { delete state.variables[n]; forgetVar(n); save(); drawVars(); },
+        // [Azure から候補を取得]: 結果（values・complete・method）を返します。onStart には処理の ID を渡します（進み具合と中止）
+        fetchCandidates: state.targets.length ? (onStart) => runTask('POST', '/api/v1/suggest/values', {
+          target: toCondition().targets[0], name: n, path_pattern: state.path_pattern, variables: toCondition().variables,
+          ignore_case: state.ignore_case, input_timezone: state.input_timezone,
+        }, onStart) : null,
         shiftHint: state.shift && def.type === 'datetime' && def.value?.mode === 'period' ? () => shiftToToday(def) : null,
         scanAll: state.targets.length ? () => scanAll(n) : null,
       });

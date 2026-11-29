@@ -1,6 +1,8 @@
 // 変数の行（4.4.3）。種類によって、値の指定の欄の形が変わります。
 
+import * as api from '../api.js';
 import { addButton, button, clear, h, iconButton, isRedrawing, linkButton, removeButton } from '../dom.js';
+import { on } from '../events.js';
 import { openDialog } from './dialog.js';
 import { checkbox, select, setError, textInput } from './form.js';
 import { openMenu } from './menu.js';
@@ -180,7 +182,15 @@ export function variableRow(ctx) {
   d.value = d.value || { mode: 'any' };
   const changed = () => { ctx.def.touched = true; ctx.onChange(); };
   const shown = {}; // 入力中に差し替える表示（検索する期間・期間の帯）
-  const nameCell = h('div', { class: 'var-name' }, h('span', { class: 'mono', text: ctx.name }), d.label ? h('span', { class: 'muted', text: ` ${d.label}` }) : null);
+  // 表示名（v1.8.0。依頼者の依頼: 変数にラベルを付ける入力欄。以前はメニューの [表示名を付ける] から）
+  const labelIn = textInput(d.label || '', { width: 'w-full', placeholder: '表示名（任意）', 'aria-label': `${ctx.name} の表示名` });
+  labelIn.classList.add('var-label');
+  labelIn.addEventListener('input', () => {
+    d.label = labelIn.value.trim() || undefined;
+    d.touched = true;
+    (ctx.onQuietChange || ctx.onChange)();
+  });
+  const nameCell = h('div', { class: 'var-name' }, h('div', { class: 'mono var-name-text', text: ctx.name, title: ctx.name }), labelIn);
   const body = h('div', { class: 'var-body' });
   const side = h('div', { class: 'var-side' });
   const row = h('div', { class: `var-row${ctx.inPattern ? '' : ' var-unused'}` }, nameCell, body, side);
@@ -210,22 +220,13 @@ export function variableRow(ctx) {
   /** 入力欄に残っている文字を、値に加えます（検索の前）。加えた場合は true。 */
   row.commitDrafts = () => commits.map((c) => c()).some(Boolean);
 
-  const menuItems = [{ text: '表示名を付ける', onClick: () => editLabel() }];
   if (d.type === 'datetime') {
-    menuItems.push({ text: d.path_timezone === 'local' ? 'パス上の日時の基準を UTC にする' : 'パス上の日時の基準をローカル時刻にする', onClick: () => { d.path_timezone = d.path_timezone === 'local' ? 'utc' : 'local'; changed(); } });
+    const menuItems = [{ text: d.path_timezone === 'local' ? 'パス上の日時の基準を UTC にする' : 'パス上の日時の基準をローカル時刻にする', onClick: () => { d.path_timezone = d.path_timezone === 'local' ? 'utc' : 'local'; changed(); } }];
+    side.append(iconButton('more', '変数の操作', (e) => openMenu(e.currentTarget, menuItems)));
   }
-  side.append(iconButton('more', '変数の操作', (e) => openMenu(e.currentTarget, menuItems)));
+  // パスパターンに含まれない変数は、文字のボタンで削除します（v1.8.0。依頼者の意見: 削除のボタン〈×〉がわかりにくい）
   if (!ctx.inPattern) {
-    side.prepend(h('span', { class: 'muted', text: 'パスパターンに含まれていません' }), iconButton('close', '変数を削除', ctx.onRemove));
-  }
-
-  function editLabel() {
-    const inp = textInput(d.label || '', { width: 'w-mid', 'aria-label': '表示名' });
-    const dlg = openDialog({ title: `表示名（${ctx.name}）`, width: 480, body: inp });
-    const ok = () => { d.label = inp.value.trim() || undefined; dlg.close(true); changed(); };
-    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') ok(); });
-    dlg.setFoot(h('span.push'), button('キャンセル', () => dlg.close(true)), button('決定', ok, { primary: true }));
-    inp.focus();
+    side.prepend(h('span', { class: 'muted', text: 'パスパターンに含まれていません' }), removeButton('削除', ctx.onRemove, { title: `変数 ${ctx.name} を削除` }));
   }
 
   const typeSel = d.type === 'datetime' ? h('span', { class: 'var-type', text: '日時' }) : select([['string', '文字列'], ['number', '数値'], ['choice', '選択肢']], d.type || 'string', {
@@ -434,24 +435,98 @@ export function variableRow(ctx) {
     return box;
   }
 
+  // [Azure から候補を取得]（v1.8.0。依頼者の依頼: 機能していない・取得中の表示をパスパターンの自動生成のように）。
+  // 取得中は、たどっている階層・見つかった値の数・要求の回数・経過時間を表示し、中止できます
   async function candidates(add) {
-    const box = h('div', { class: 'folder-list' }, h('div', { class: 'group', text: '読み込み中…' }));
-    const dlg = openDialog({ title: `候補（${ctx.name}）`, width: 720, body: box });
+    const existing = new Set(d.type === 'choice' ? (d.value.options || []) : (d.value.values || []).map((x) => x.value));
+    const prog = candidateProgress();
+    const box = h('div');
+    const dlg = openDialog({ title: `候補（${ctx.name}）`, width: 720, body: [prog.el, box], onClose: () => { prog.stop(); cancel(); } });
     const picked = new Set();
-    dlg.setFoot(h('span.push'), button('キャンセル', () => dlg.close(true)), button('追加', () => { add([...picked]); dlg.close(true); }, { primary: true }));
+    let taskId = null;
+    let finished = false;
+    const cancel = () => { if (taskId && !finished) api.post(`/api/v1/suggest/values/${taskId}/cancel`, {}).catch(() => {}); };
+    const addBtn = button('追加', () => { add([...picked]); dlg.close(true); }, { primary: true });
+    addBtn.disabled = true;
+    const stopBtn = button('中止', () => cancel());
+    dlg.setFoot(h('span.push'), stopBtn, button('キャンセル', () => dlg.close(true)), addBtn);
+    const off = on('suggest.progress', (p) => { if (p.id === taskId) prog.update(p); });
     try {
-      const vals = await ctx.fetchCandidates();
-      clear(box);
-      if (!vals.length) box.append(h('div', { class: 'group', text: '候補が見つかりませんでした。' }));
+      const r = await ctx.fetchCandidates((id) => { taskId = id; });
+      finished = true;
+      prog.stop();
+      stopBtn.hidden = true;
+      const vals = r.values || [];
+      const fresh = vals.filter((x) => !existing.has(x));
+      const count = h('span', { class: 'muted' });
+      const drawCount = () => { count.textContent = `${picked.size} / ${fresh.length} 件を選択`; addBtn.disabled = !picked.size; };
+      const list = h('div', { class: 'folder-list cand-list' });
+      const boxes = [];
       for (const x of vals) {
-        const cb = checkbox(x, false, (on) => { if (on) picked.add(x); else picked.delete(x); });
+        const had = existing.has(x);
+        const cb = checkbox(x, had, (onv) => { if (onv) picked.add(x); else picked.delete(x); drawCount(); }, { disabled: had });
         cb.classList.add('folder-check');
-        box.append(cb);
+        if (had) { cb.classList.add('muted'); cb.append(h('span', { class: 'muted', text: '（追加済み）' })); } else boxes.push([x, cb]);
+        list.append(cb);
       }
+      const setAll = (onv) => {
+        for (const [x, cb] of boxes) { cb.querySelector('input').checked = onv; if (onv) picked.add(x); else picked.delete(x); }
+        drawCount();
+      };
+      const summary = vals.length
+        ? `${vals.length} 個の値が見つかりました${fresh.length < vals.length ? `（うち ${vals.length - fresh.length} 個は追加済み）` : ''}。`
+        : '候補が見つかりませんでした。パスパターンと、ほかの変数の指定を確かめてください。';
+      box.append(h('p', { text: summary }));
+      if (!r.complete) {
+        box.append(h('p', { class: 'warn-text', text: r.method === 'walk'
+          ? '階層の数が多いため、一部の階層のみを確認しました。ここにない値の Blob がある場合があります。'
+          : 'Blob の一覧の一部（名前の順の先頭）のみを確認しました。ここにない値の Blob がある場合があります。' }));
+      }
+      if (fresh.length) box.append(h('div', { class: 'line' }, linkButton('すべて選択', () => setAll(true)), linkButton('すべての選択を解除', () => setAll(false)), count));
+      if (vals.length) box.append(list);
+      drawCount();
     } catch (e) {
-      clear(box);
-      box.append(h('div', { class: 'group danger', text: e.message }));
+      finished = true;
+      prog.stop();
+      stopBtn.hidden = true;
+      box.replaceChildren(h('p', { class: 'danger', text: e.message }));
+    } finally {
+      off();
     }
+  }
+
+  // 候補の取得の進み具合の表示（パスパターンの自動生成の表示と同じ部品の形）
+  function candidateProgress() {
+    const bar = h('div', { class: 'ip-bar', 'aria-hidden': 'true' }, h('div', { class: 'ip-bar-fill' }));
+    const step = h('li', { class: 'ip-step active', text: 'Azure から候補を取得しています' });
+    const values = h('strong', { class: 'ip-num', text: '0' });
+    const level = h('span');
+    const requests = h('span');
+    const elapsed = h('span');
+    const note = h('div', { class: 'ip-note muted', 'aria-live': 'polite', text: 'パスパターンの階層ごとに、Azure から名前の一覧を取得しています。' });
+    const el = h('div', { class: 'infer-progress' }, h('ol', { class: 'ip-steps' }, step), bar,
+      h('div', { class: 'ip-stats' }, h('span', null, '見つかった値 ', values, ' 個'), level, requests, elapsed), note);
+    const t0 = Date.now();
+    const clock = () => {
+      const sec = Math.floor((Date.now() - t0) / 1000);
+      elapsed.textContent = `経過 ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+    };
+    clock();
+    const timer = setInterval(clock, 1000);
+    return {
+      el,
+      update(p) {
+        if (p.phase === 'walk') {
+          values.textContent = String(p.values ?? 0);
+          level.textContent = p.levels ? `階層 ${p.level} / ${p.levels}` : '';
+        } else if (p.phase === 'list') {
+          level.textContent = `取得した Blob 名 ${p.names} 件`;
+          note.textContent = 'Blob の一覧を取得し、変数の部分を取り出しています（パスパターンを階層に分けられないため）。';
+        }
+        requests.textContent = p.requests ? `要求 ${p.requests} 回` : '';
+      },
+      stop() { clearInterval(timer); el.hidden = true; },
+    };
   }
 
   function drawNumber() {
