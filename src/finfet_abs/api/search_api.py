@@ -464,7 +464,8 @@ def register(router, app) -> None:
             raise AppError("NO_TARGET", "接続先を選択してください。")
         try:
             limit = max(1, min(1_000_000, int(body.get("limit") or 10000)))
-            per_level = max(1, min(100, int(body.get("per_level") or 10)))
+            # クイックスキャンで、同じ形の階層の名前のうち下へたどる数（v1.8.0 で 10 から 3 に。依頼 2026-11-29 の 5）
+            per_level = max(1, min(100, int(body.get("per_level") or 3)))
         except (TypeError, ValueError):
             raise AppError("BAD_NUMBER", "件数は数値で入力してください。") from None
         prefix = str(body.get("prefix") or "").lstrip("/")
@@ -487,10 +488,12 @@ def register(router, app) -> None:
             lkey = ct.key + s["search"].listing_extra(target, False)
             last = [time.monotonic()]  # 最初の知らせは 0.5 秒後（処理の ID が決まってから）
 
-            def progress(n: int, requests: int) -> None:
+            def progress(n: int, requests: int, level: int | None = None) -> None:
+                # level: クイックスキャンでたどっている階層（v1.8.0）
                 if time.monotonic() - last[0] >= 0.5:
                     last[0] = time.monotonic()
-                    app.events.publish("infer.progress", {"id": holder.get("id"), "phase": "fetch", "names": n, "requests": requests})
+                    app.events.publish("infer.progress", {"id": holder.get("id"), "phase": "fetch", "names": n, "requests": requests,
+                                                          "level": level})
 
             def on_threshold(n: int, elapsed: float) -> str:
                 rate = n / elapsed if elapsed > 0 else 0

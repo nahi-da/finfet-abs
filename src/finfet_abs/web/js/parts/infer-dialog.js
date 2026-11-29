@@ -37,7 +37,7 @@ export function openInferDialog(opt) {
       { value: 'all', label: 'フルスキャン', tag: 'おすすめ',
         desc: 'すべての Blob 名を取得します。パスパターンを正確に生成できます。Blob の件数が多い場合は時間がかかりますが、取得の途中で [ここまでで生成] を押すと、それまでに取得した Blob 名から生成できます。' },
       { value: 'sample', label: 'クイックスキャン',
-        desc: '階層ごとに一部の Blob のみを取得します。コンテナー内の Blob が数十万件を超える場合でも、処理時間を短縮できます。ただし、すべての Blob を確認するわけではないため、パスパターンが正確に生成できない場合があります。' },
+        desc: '階層の名前の一覧をたどり、一部の Blob のみを確認します。コンテナー内の Blob が数十万件を超える場合でも、多くは数秒〜数十秒で終わります（最長 30 秒）。ただし、すべての Blob を確認するわけではないため、パスパターンが正確に生成できない場合があります。' },
     ], 'all');
     const prefixIn = textInput('', { width: 'w-full', placeholder: '例: logs/2026/', 'aria-label': 'prefix' });
     const status = h('span', { class: 'muted' });
@@ -85,8 +85,8 @@ export function openInferDialog(opt) {
         pausePanel.hidden = false;
         return;
       }
-      prog.fetch({ names: p.names, requests: p.requests, mode: p.mode, reset: !!p.switched,
-        note: p.switched ? 'クイックスキャンに切り替えました。階層ごとに一部の Blob 名を取得しています。' : undefined });
+      prog.fetch({ names: p.names, requests: p.requests, level: p.level, mode: p.mode, reset: !!p.switched,
+        note: p.switched ? 'クイックスキャンに切り替えました。階層の名前の一覧をたどっています。' : undefined });
     }));
 
     async function run(refresh) {
@@ -130,7 +130,7 @@ export function openInferDialog(opt) {
         + (r.stopped ? '。取得を途中で止めたため、取得した Blob 名のみを対象にしています。件数は取得した Blob の数です'
           : r.switched ? '。クイックスキャンに切り替えたため、一部の Blob のみを対象にしています。件数は取得した Blob の数です'
             : r.truncated ? '。件数の上限に達したため、一部の Blob のみを対象にしています'
-              : !r.complete ? '。一部の Blob のみを取得したため、件数は取得した Blob の数です' : '');
+              : !r.complete ? '。クイックスキャンでは一部の Blob のみを確認するため、件数は実際の数より少なくなります' : '');
       if (r.from_cache) {
         // 一度集めた名前は 60 分の間保持し、取得し直さずに使います（依頼者の依頼）
         cacheInfo.append(h('span', { class: 'muted', text: `${dateShort(r.fetched_at)} に取得した Blob 名を使用しました。` }),
@@ -188,7 +188,7 @@ function progressPanel(pausePanel) {
   let pausedAt = 0;
   let pausedMs = 0;
   let timer = null;
-  let st = { names: 0, requests: 0, mode: 'all' };
+  let st = { names: 0, requests: 0, level: 0, mode: 'all' };
   const clock = () => {
     const now = pausedAt || Date.now();
     const sec = Math.max(0, Math.floor((now - t0 - pausedMs) / 1000));
@@ -202,7 +202,8 @@ function progressPanel(pausePanel) {
   const draw = () => {
     step1.textContent = `Blob 名の取得（${modeLabel[st.mode] || ''}）`;
     names.textContent = num(st.names);
-    requests.textContent = st.requests ? `要求 ${num(st.requests)} 回` : '';
+    // クイックスキャンでは、たどっている階層も示します（v1.8.0）
+    requests.textContent = (st.requests ? `要求 ${num(st.requests)} 回` : '') + (st.mode === 'sample' && st.level ? `　階層 ${num(st.level)}` : '');
     clock();
   };
   const resume = () => {
@@ -212,7 +213,7 @@ function progressPanel(pausePanel) {
   return {
     el,
     start(mode) {
-      st = { names: 0, requests: 0, mode };
+      st = { names: 0, requests: 0, level: 0, mode };
       t0 = Date.now(); pausedAt = 0; pausedMs = 0;
       clearInterval(timer);
       timer = setInterval(clock, 1000);
@@ -220,13 +221,14 @@ function progressPanel(pausePanel) {
       bar.classList.remove('paused');
       note.textContent = mode === 'all'
         ? 'Azure から、すべての Blob 名を取得しています。件数が多い場合は時間がかかります（[ここまでで生成] で、途中から生成できます）。'
-        : 'Azure から、階層ごとに一部の Blob 名を取得しています。';
+        : 'Azure から、階層の名前の一覧をたどっています。日時の階層は最初と最後だけ、ほかの階層は同じ形の名前のうち数件だけをたどります（30 秒まで）。';
       el.hidden = false;
       draw();
     },
-    fetch({ names: n, requests: r, mode, reset, note: text } = {}) {
+    fetch({ names: n, requests: r, level, mode, reset, note: text } = {}) {
       resume();
-      if (reset) { st.names = 0; st.requests = 0; }
+      if (reset) { st.names = 0; st.requests = 0; st.level = 0; }
+      if (level) st.level = level;
       if (mode) st.mode = mode;
       if (n !== undefined) st.names = n;
       if (r !== undefined) st.requests = r;

@@ -204,7 +204,8 @@ export function variableRow(ctx) {
     inp.value = drafts.get(key) || '';
     inp.addEventListener('input', () => drafts.set(key, inp.value));
     const commit = () => {
-      const t = drafts.get(key) || '';
+      // 欄が画面にあるときは欄の値を使います（input のイベントを伴わずに値が入った場合〈自動入力など〉も取りこぼさないため）
+      const t = inp.isConnected ? inp.value : (drafts.get(key) || '');
       drafts.set(key, '');
       if (inp.isConnected) inp.value = '';
       if (!t.trim()) return false;
