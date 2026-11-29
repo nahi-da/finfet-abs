@@ -61,7 +61,9 @@ const HELP = {
   'ui.font_size': '画面の文字サイズです。「大」では、表の行やボタンも大きくなります。「画面の大きさに合わせる」では、ブラウザの幅が 1,600px 未満の場合は標準、1,600px 以上の場合は大、2,200px 以上の場合はさらに大きくします（幅の狭い画面の表示は変わりません）。',
   'ui.start_page': '本ツールの起動時に最初に開くページです。',
   'ui.activity_popups': 'お知らせを、画面の右上にポップアップでも表示します。クリックすると、ジョブや検索結果の詳細（エラーの場合はエラーの内容）を開きます。マウスポインターを重ねている間は表示が消えません。表示中のページに関するお知らせは、ポップアップで表示しません。すべてのお知らせは、上部のバーの「お知らせ」から後で確認できます。',
-  'ui.browser_notifications': 'リハイドレートの完了などを、Windows の通知（ブラウザの通知）でも知らせます。本ツールの画面が背面にある場合のみ通知します。',
+  'ui.sound': 'ジョブの完了・一部失敗・エラー、ダウンロードの開始待ち、サインインが必要になったときに、短い通知音を鳴らします。本ツールの画面を一度も操作していない（クリックしていない）場合は、ブラウザの制限で鳴らないことがあります。',
+  'ui.browser_notifications': 'お知らせを、Windows の通知（ブラウザの通知）でも知らせます。本ツールの画面がアクティブでない（ほかのウィンドウやタブを使っている）場合のみ通知します。オンにして保存すると、ブラウザが通知の許可を確認します。通知をクリックすると、ジョブなどの詳細を開きます。',
+  'ui.taskbar_flash': '本ツールの画面がアクティブでないときに、ジョブの完了・一部失敗・エラーなどで、本ツールの画面のブラウザのウィンドウのタスクバーのアイコンを点滅させます（そのウィンドウを前面にすると止まります）。ブラウザのウィンドウで、本ツールのタブを表示している場合に点滅します。タブのタイトルにも「●」を付けます。',
   'ui.blob_name_display': '検索結果などでの、Blob 名の表示方法の既定値です。',
   'exit.when_closed': '本ツールの画面をすべて閉じた場合に、本ツールを終了します。',
   'exit.wait_seconds': '画面をすべて閉じてから、本ツールが終了するまでの時間です（5 秒以上）。ページの再読み込みなどで、画面が一時的に閉じても終了しないよう、数秒の余裕を持たせています。',
@@ -165,7 +167,9 @@ function sections(session) {
         ['ui.font_size', '文字サイズ', 'radios', { options: [['auto', '画面の大きさに合わせる'], ['normal', '標準'], ['large', '大']] }],
         ['ui.start_page', '起動時に開くページ', 'select', { options: [['jobs', 'ジョブ'], ['search', '検索']] }],
         ['ui.activity_popups', 'ポップアップ', 'check', { text: 'ジョブの開始・完了・エラー、検索の終了などを、画面の右上にポップアップで通知する' }],
-        ['ui.browser_notifications', 'ブラウザの通知', 'check', { text: 'リハイドレートの完了などを、ブラウザの通知でも知らせる' }],
+        ['ui.sound', '通知音', 'check', { text: 'ジョブの完了・エラー、ダウンロードの開始待ちなどで、通知音を鳴らす' }],
+        ['ui.browser_notifications', 'Windows の通知', 'check', { text: '本ツールの画面がアクティブでないときに、お知らせを Windows の通知（ブラウザの通知）でも知らせる' }],
+        ['ui.taskbar_flash', 'タスクバーの点滅', 'check', { text: '本ツールの画面がアクティブでないときに、ジョブの完了・エラーなどで、ブラウザのタスクバーのアイコンを点滅させる' }],
         ['ui.blob_name_display', 'Blob 名の表示', 'select', { options: [['full', '全体'], ['common', '共通する階層を省略'], ['tail', '末尾のみ']] }],
         ['exit.when_closed', '自動の終了', 'check', { text: '本ツールの画面（ブラウザのタブ）をすべて閉じた場合に、本ツールを終了する（実行中のジョブ・検索がある場合は、完了後に終了します）' }],
         ['exit.wait_seconds', '終了までの時間', 'num', { unit: '秒（画面をすべて閉じてから）' }],
@@ -433,8 +437,10 @@ export async function render(ctx) {
       saved = r.values;
       load(saved);
       updateDirty();
-      if (ch['ui.browser_notifications'] && 'Notification' in window && Notification.permission === 'default') {
-        Notification.requestPermission().catch(() => {});
+      if (ch['ui.browser_notifications'] && 'Notification' in window && Notification.permission !== 'granted') {
+        // 拒否されている場合は、ブラウザが確認を出さないため、許可の方法を案内します（v1.8.6）
+        const r = Notification.permission === 'default' ? await Notification.requestPermission().catch(() => 'default') : Notification.permission;
+        if (r === 'denied') toast('ブラウザで、本ツールの通知が許可されていません。アドレスバーの左のアイコンから、通知を許可してください。');
       }
       toast('設定を保存しました');
     } catch (e) {
