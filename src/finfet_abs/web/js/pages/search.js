@@ -1,7 +1,7 @@
 // 検索のページ（4.4）。入力の順番は 接続先 → パスパターン → 変数。検索のページに戻ると、入力はそのまま残っています。
 
 import * as api from '../api.js';
-import { addButton, button, clear, debounce, h, iconButton, linkButton, menuButton } from '../dom.js';
+import { addButton, button, clear, debounce, h, iconButton, linkButton, menuButton, redrawKeeping } from '../dom.js';
 import { dateShort, num, size } from '../format.js';
 import { confirmDialog } from '../parts/dialog.js';
 import { openExport, openImport } from '../parts/exchange.js';
@@ -146,7 +146,7 @@ export async function render(ctx) {
   }
 
   // ---------------------------------------------------------------- 接続先
-  const targetsSec = h('section', { class: 'part' });
+  const targetsSec = h('section', { class: 'part targets-sec' });
   const patternSec = h('section', { class: 'part' });
   const varsSec = h('section', { class: 'part' });
   const searchBtn = button('検索', () => startSearch(), { primary: true });
@@ -159,8 +159,13 @@ export async function render(ctx) {
   root.append(h('div', { class: 'search-cols' }, h('div', { class: 'search-col' }, targetsSec, patternSec), h('div', { class: 'search-col vars-col' }, varsSec)), bottom);
   let analysis = null;
   const containerSuggestions = new Map();
+  const testResults = new WeakMap(); // 接続先 → [テスト] の結果
 
   function drawTargets() {
+    redrawKeeping(targetsSec, drawTargetsNow);
+  }
+
+  function drawTargetsNow() {
     clear(targetsSec);
     targetsSec.append(h('h2', { text: '接続先' }));
     if (state.targets.length) {
@@ -193,7 +198,7 @@ export async function render(ctx) {
       const listId = `cont-${i}`;
       const inp = textInput(t.container, { width: 'w-mid', mono: true, 'aria-label': `${t.storage_account} のコンテナー`, list: listId });
       inp.dataset.targetIndex = String(i);
-      inp.addEventListener('input', () => { t.container = inp.value.trim(); save(); analyzeSoon(); });
+      inp.addEventListener('input', () => { t.container = inp.value.trim(); testResults.delete(t); save(); analyzeSoon(); });
       inp.addEventListener('focus', () => loadContainerSuggestions(t, listId));
       contCell = h('div', { role: 'cell' }, inp, h('datalist', { id: listId }));
     }
@@ -202,17 +207,17 @@ export async function render(ctx) {
       onclick: () => chooseAuth(i),
     }, t.auth_kind && t.resolved !== false ? `${t.auth_label || t.auth_kind}${t.account ? `（${t.account.split('@')[0]}）` : ''}` : [h('span', { class: 'icon icon-warn' }), '認証']);
     authLink.dataset.authIndex = String(i);
-    const result = h('span', { class: 'muted ellipsis target-test' });
+    // テストの結果は、接続先の欄を描き直しても表示を保ちます
+    const shown = testResults.get(t);
+    const result = h('span', { class: `${shown ? shown.cls : 'muted'} ellipsis target-test`, text: shown ? shown.text : '', title: shown ? shown.text : null });
+    const setResult = (text, cls) => { testResults.set(t, { text, cls }); if (ctx.isCurrent()) drawTargets(); };
     const testLink = linkButton('テスト', async () => {
-      result.textContent = '確認しています…';
-      result.className = 'muted ellipsis target-test';
+      setResult('確認しています…', 'muted');
       try {
         const r = await runTask('POST', '/api/v1/targets/test', { target: { ...t } });
-        result.textContent = r.message;
-        result.className = `${r.ok ? 'ok' : 'danger'} ellipsis target-test`;
+        setResult(r.message, r.ok ? 'ok' : 'danger');
       } catch (e) {
-        result.textContent = e.message;
-        result.className = 'danger ellipsis target-test';
+        setResult(e.message, 'danger');
       }
     });
     const rm = iconButton('close', '接続先を削除', () => { state.targets.splice(i, 1); save(); drawTargets(); analyze(); });
@@ -329,6 +334,7 @@ export async function render(ctx) {
 
   // ---------------------------------------------------------------- 変数
   const choiceFilters = new Map(); // 選択肢の変数の絞り込みの文字（行を描き直しても保つ）
+  const drafts = new Map(); // 値の入力欄の、まだ値に加えていない文字（「変数の名前|欄」→ 文字。行を描き直しても保つ。Issue #61）
   // 日時の入力欄（期間の開始・終了）で入力している間は、変数の欄を描き直しません。
   // Chrome は日付・時刻の部品を 1 つ変えるたびに change を出すため、描き直すとフォーカスが外れ、
   // 続けて打った数字が失われていました（「15」と打つと「1」だけ入る）。値はそのつど状態に入れ、
@@ -343,14 +349,10 @@ export async function render(ctx) {
     dtInput = e.target.classList && e.target.classList.contains('dt-input') ? e.target : null;
   });
   // 描き直しを待っていたら、日時の入力欄から離れたときに描き直します。フォーカスのあった部品は、
-  // 描き直した後も同じ位置の部品に戻します
+  // 描き直した後も同じ部品に戻します（drawVars の redrawKeeping）
   const flushVars = () => {
     if (!varsPending || dtFocused() || pointerInVars || !ctx.isCurrent()) return;
-    const sel = 'button, input, select, textarea, [tabindex]';
-    const a = document.activeElement;
-    const idx = a && varsSec.contains(a) ? [...varsSec.querySelectorAll(sel)].indexOf(a) : -1;
     drawVars();
-    if (idx >= 0) varsSec.querySelectorAll(sel)[idx]?.focus();
   };
   // 変数の欄でマウスのボタンを押している間も、描き直しを待ちます（押している間に描き直すと、
   // ボタンが作り直されて押したことにならないため。打った後の解析は 300 ミリ秒後に描き直します）
@@ -381,6 +383,11 @@ export async function render(ctx) {
       return;
     }
     varsPending = false;
+    // 描き直しても、フォーカスのあった部品とスクロールの位置を保ちます（Issue #60）
+    redrawKeeping(varsSec, drawVarsNow);
+  }
+
+  function drawVarsNow() {
     clear(varsSec);
     const headRow = h('div', { class: 'line' }, h('h2', { text: '変数' }));
     if (analysis?.merge) {
@@ -413,6 +420,7 @@ export async function render(ctx) {
         onChange: () => { save(); drawVars(); analyzeSoon(); },
         onQuietChange: () => { save(); analyzeSoon(); },
         choiceFilter: { get: () => choiceFilters.get(n) || '', set: (f) => choiceFilters.set(n, f) },
+        drafts: { get: (k) => drafts.get(`${n}|${k}`) || '', set: (k, x) => drafts.set(`${n}|${k}`, x) },
         onInputTimezone: (tz) => { state.input_timezone = tz; save(); drawVars(); analyze(); },
         onRemove: () => { delete state.variables[n]; save(); drawVars(); },
         fetchCandidates: state.targets.length ? async () => {
@@ -583,6 +591,8 @@ export async function render(ctx) {
 
   // ---------------------------------------------------------------- 検索
   async function startSearch() {
+    // 値の入力欄に入力したまま（Enter を押さずに）検索した場合も、その値を使います（Issue #61）
+    for (const row of [...rows.values()]) row.commitDrafts?.();
     if (!state.targets.length) {
       toast('接続先を追加してください。', { error: true });
       return;

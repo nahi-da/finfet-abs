@@ -60,6 +60,54 @@ export function clear(el) {
   return el;
 }
 
+const FOCUSABLE = 'button, input, select, textarea, a[href], [tabindex]';
+
+/** 描き直しの前後で同じ部品を探すための印（種類・名前・同じ印の何番目か）。 */
+function focusKeys(root) {
+  const seen = new Map();
+  return [...root.querySelectorAll(FOCUSABLE)].map((e) => {
+    const name = e.getAttribute('aria-label') || e.closest('label')?.textContent || e.textContent || e.getAttribute('placeholder') || '';
+    const base = `${e.tagName}|${e.type || ''}|${name.trim().slice(0, 80)}`;
+    const n = seen.get(base) || 0;
+    seen.set(base, n + 1);
+    return [e, `${base}|${n}`];
+  });
+}
+
+/**
+ * 欄の中身を描き直します。フォーカスのあった部品は、描き直した後の同じ部品に戻し（入力欄の選択の範囲も）、
+ * ページのスクロールの位置も保ちます（Issue #60: フォーカスのある部品を取り除くと、ブラウザーがページを
+ * 上のほうへスクロールすることがあったため）。
+ * @param {Element} root
+ * @param {() => void} draw
+ */
+let redrawing = 0;
+
+/** redrawKeeping で描き直している最中か（部品を取り除いたときの blur を、操作と区別するため）。 */
+export function isRedrawing() { return redrawing > 0; }
+
+export function redrawKeeping(root, draw) {
+  const x = window.scrollX;
+  const y = window.scrollY;
+  const a = document.activeElement;
+  let key = null;
+  let sel = null;
+  if (a && a !== document.body && root.contains(a)) {
+    key = focusKeys(root).find(([e]) => e === a)?.[1] || null;
+    try { if (typeof a.selectionStart === 'number') sel = [a.selectionStart, a.selectionEnd, a.selectionDirection]; } catch { sel = null; }
+  }
+  redrawing++;
+  try { draw(); } finally { redrawing--; }
+  if (key) {
+    const el = focusKeys(root).find(([, k]) => k === key)?.[0];
+    if (el) {
+      el.focus({ preventScroll: true });
+      if (sel) { try { el.setSelectionRange(...sel); } catch { /* 選択の範囲がない種類の入力欄 */ } }
+    }
+  }
+  if (window.scrollX !== x || window.scrollY !== y) window.scrollTo(x, y);
+}
+
 /** 子を入れ替えます。 */
 export function replace(el, ...children) {
   clear(el);

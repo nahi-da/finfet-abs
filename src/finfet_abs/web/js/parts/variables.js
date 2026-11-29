@@ -1,6 +1,6 @@
 // 変数の行（4.4.3）。種類によって、値の指定の欄の形が変わります。
 
-import { addButton, button, clear, h, iconButton, linkButton, removeButton } from '../dom.js';
+import { addButton, button, clear, h, iconButton, isRedrawing, linkButton, removeButton } from '../dom.js';
 import { openDialog } from './dialog.js';
 import { checkbox, select, setError, textInput } from './form.js';
 import { openMenu } from './menu.js';
@@ -173,6 +173,7 @@ function segmented(options, value, label, onPick) {
  * @param {() => void} ctx.onRemove
  * @param {() => Promise<string[]>} [ctx.fetchCandidates] [Azure から候補を取得]
  * @param {Object|null} ctx.shiftHint [今日に合わせて移動] の提案
+ * @param {{get: (k: string) => string, set: (k: string, v: string) => void}} [ctx.drafts] 値の入力欄の、まだ加えていない文字
  */
 export function variableRow(ctx) {
   const d = ctx.def;
@@ -183,6 +184,31 @@ export function variableRow(ctx) {
   const body = h('div', { class: 'var-body' });
   const side = h('div', { class: 'var-side' });
   const row = h('div', { class: `var-row${ctx.inPattern ? '' : ' var-unused'}` }, nameCell, body, side);
+
+  // 値を加える入力欄（次のうちいずれか・除く値・選択肢を追加）の、Enter を押す前の文字（Issue #61）。
+  // 以前は Enter を押したときだけ値に加えていたため、入力したまま検索すると「値を 1 つ以上指定してください」となり、
+  // 欄が描き直されると文字も消えていました。文字は描き直しても残し、欄から離れたときと検索の前に値に加えます
+  const commits = [];
+  const drafts = ctx.drafts || (() => { const m = new Map(); return { get: (k) => m.get(k) || '', set: (k, x) => m.set(k, x) }; })();
+  function draftInput(key, inp, add) {
+    inp.value = drafts.get(key) || '';
+    inp.addEventListener('input', () => drafts.set(key, inp.value));
+    const commit = () => {
+      const t = drafts.get(key) || '';
+      drafts.set(key, '');
+      if (inp.isConnected) inp.value = '';
+      if (!t.trim()) return false;
+      add(t.split(/\r?\n/));
+      return true;
+    };
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); commit(); } });
+    // 欄から離れたら加えます。描き直しで欄が取り除かれたときは加えません（文字は新しい欄に残ります）。
+    // 加えると変数の欄が描き直されるため、移った先の部品にフォーカスが入ってから加えます
+    inp.addEventListener('blur', () => { if (!isRedrawing() && inp.isConnected) setTimeout(commit, 0); });
+    commits.push(commit);
+  }
+  /** 入力欄に残っている文字を、値に加えます（検索の前）。加えた場合は true。 */
+  row.commitDrafts = () => commits.map((c) => c()).some(Boolean);
 
   const menuItems = [{ text: '表示名を付ける', onClick: () => editLabel() }];
   if (d.type === 'datetime') {
@@ -251,7 +277,7 @@ export function variableRow(ctx) {
       drawChips();
       changed();
     };
-    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add([inp.value]); inp.value = ''; } });
+    draftInput('exclude', inp, add);
     inp.addEventListener('paste', (e) => {
       const t = e.clipboardData.getData('text');
       if (t.includes('\n')) { e.preventDefault(); add(t.split(/\r?\n/)); }
@@ -296,9 +322,7 @@ export function variableRow(ctx) {
         drawChips();
         changed();
       };
-      inp.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') { e.preventDefault(); add([inp.value]); inp.value = ''; }
-      });
+      draftInput('values', inp, add);
       inp.addEventListener('paste', (e) => {
         const t = e.clipboardData.getData('text');
         if (t.includes('\n')) { e.preventDefault(); add(t.split(/\r?\n/)); }
@@ -377,7 +401,7 @@ export function variableRow(ctx) {
       drawList();
       quiet();
     };
-    addIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addValues([addIn.value]); addIn.value = ''; } });
+    draftInput('add', addIn, addValues);
     addIn.addEventListener('paste', (e) => {
       const t = e.clipboardData.getData('text');
       if (t.includes('\n')) { e.preventDefault(); addValues(t.split(/\r?\n/)); }
