@@ -182,12 +182,21 @@ dialog.dlg .dlg-body .td-split > section.td-pane { margin-top: 0; padding-top: v
 .folder-check:hover { background: var(--bg-hover); }
 
 /* ---- 検索のページ（4.4） */
-.targets { display: grid; grid-template-columns: max-content minmax(0, max-content) max-content minmax(0, 1fr) max-content; column-gap: var(--sp-4); align-items: center; margin-bottom: var(--sp-2); }
+/* 接続先の表（Issue #59）: 列が縮んでも部品が重ならないよう、[テスト] の列は [テスト] の幅より狭くしません。
+   ストレージアカウント・コンテナーの列は折り返し・入力欄の縮みで幅を合わせます。表の幅が足りないときは、
+   画面の幅ではなく接続先の欄の幅で、カードの形（下の @container）にします（広い画面の 2 列のときも狭くなるため） */
+.targets-sec { container: targets / inline-size; }
+.targets { display: grid; grid-template-columns: minmax(6em, max-content) minmax(8em, max-content) max-content minmax(min-content, 1fr) max-content; column-gap: var(--sp-4); align-items: center; margin-bottom: var(--sp-2); }
 .targets-head, .targets-row { display: contents; }
 .targets-head > div { color: var(--text-muted); padding-bottom: var(--sp-1); border-bottom: 1px solid var(--line); }
 .targets-row > div { padding: var(--sp-1) 0; min-width: 0; }
+.targets-row > div:nth-child(1) { overflow-wrap: anywhere; }
+.targets-row > div:nth-child(2) .input { width: 100%; max-width: 24em; }
+.targets-row > div:nth-child(2).mono { overflow-wrap: anywhere; }
+.targets-row > div:nth-child(4) { flex-wrap: nowrap; }
 .targets-note { grid-column: 2 / -1; margin-top: calc(-1 * var(--sp-1)); }
-.target-test { max-width: 360px; }
+/* テストの結果の文は、列の幅を広げません（残りの幅に収め、長い文は省略して title で全体を示します） */
+.target-test { flex: 1 1 0; min-width: 0; max-width: 360px; contain: inline-size; }
 .pi { position: relative; width: 100%; }
 .pi-back, .pi-text {
   font-family: var(--font-mono);
@@ -319,10 +328,9 @@ details.more[open] summary { margin-bottom: var(--sp-2); }
 .rb-key.found { background: var(--found); }
 .rb-key.sel { background: var(--accent-soft); border: 1px solid var(--accent); }
 
-/* ---- v1.4.0（依頼者の意見 5）: 狭い幅での配置 */
-.filter-toggle { display: none; }
-@media (max-width: 759px) {
-  /* 検索のページの接続先: 1 件ずつカードにします */
+/* 検索のページの接続先: 欄の幅が狭いときは、1 件ずつカードにします（Issue #59。以前は画面の幅 759px 以下のとき。
+   広い画面の 2 列のときも欄が狭くなるため、欄の幅で切り替えます） */
+@container targets (max-width: 640px) {
   .targets { display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-2); }
   .targets-head { display: none; }
   .targets-row {
@@ -337,13 +345,17 @@ details.more[open] summary { margin-bottom: var(--sp-2); }
   .targets-row > div { padding: 0; }
   .targets-row > div:nth-child(1) { grid-column: 1; grid-row: 1; align-self: center; font-weight: 600; overflow-wrap: anywhere; }
   .targets-row > div:nth-child(2) { grid-column: 1 / -1; grid-row: 2; padding-right: var(--sp-2); }
-  .targets-row > div:nth-child(2) .input { width: 100%; }
+  .targets-row > div:nth-child(2) .input { width: 100%; max-width: none; }
   .targets-row > div:nth-child(3) { grid-column: 1 / -1; grid-row: 3; }
   .targets-row > div:nth-child(4) { grid-column: 1 / -1; grid-row: 4; min-height: 0; }
   .targets-row > div:nth-child(5) { grid-column: 2; grid-row: 1; }
   .targets-note { margin-top: 0; padding: 0 var(--sp-3); }
   .target-test { max-width: 100%; white-space: normal; }
+}
 
+/* ---- v1.4.0（依頼者の意見 5）: 狭い幅での配置 */
+.filter-toggle { display: none; }
+@media (max-width: 759px) {
   /* 接続先の追加・既知の形式のダイアログ: 左右に分けず、上下に並べます */
   .td-split { grid-template-columns: minmax(0, 1fr); }
   .kf { grid-template-columns: minmax(0, 1fr); min-height: 0; }
