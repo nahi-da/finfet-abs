@@ -429,7 +429,11 @@ export async function render(ctx) {
   };
   // 変数の欄でマウスのボタンを押している間も、描き直しを待ちます（押している間に描き直すと、
   // ボタンが作り直されて押したことにならないため。打った後の解析は 300 ミリ秒後に描き直します）
-  varsSec.addEventListener('pointerdown', () => {
+  varsSec.addEventListener('pointerdown', (e) => {
+    // プルダウン（select）は除きます。押すとブラウザーの一覧が開き、一覧の上で離した pointerup はページに届かないため、
+    // 押している状態のまま残り、次にどこかをクリックするまで描き直されませんでした（依頼 2026-11-29（3）の 1:
+    // 「任意」・「次のうちいずれか」などを変えても、クリックしないと画面に反映されない）
+    if (e.target.closest && e.target.closest('select')) return;
     pointerInVars = true;
     const done = () => {
       window.removeEventListener('pointerup', done, true);
@@ -438,6 +442,10 @@ export async function render(ctx) {
     };
     window.addEventListener('pointerup', done, true);
     window.addEventListener('pointercancel', done, true);
+  }, true);
+  // プルダウンで値を選んだときは、押している状態を解いてから（変更の処理より先に）描き直せるようにします
+  varsSec.addEventListener('change', (e) => {
+    if (e.target.tagName === 'SELECT') pointerInVars = false;
   }, true);
   varsSec.addEventListener('focusout', (e) => {
     if (e.target === dtInput) dtInput = null;
