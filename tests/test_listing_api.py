@@ -7,6 +7,7 @@ import time
 import unittest
 from pathlib import Path
 
+from finfet_abs.search import formats
 from finfet_abs.services import setup_services
 
 from .helpers import Client, make_app, quiet_logs
@@ -63,6 +64,49 @@ class ListingApiTest(unittest.TestCase):
                            {"target": t, "inputs": {"category": "AuditEvent", "rtype": "keyvault", "rg": "RG-EXAMPLE"}})
         self.assertNotIn("rg", r2["inputs"])
         self.assertEqual(r2["inputs"]["resource"]["values"], ["KV-EXAMPLE"])
+
+    def test_0_case_narrow_search(self) -> None:
+        # 大文字・小文字が混ざった診断ログ（実環境の形）でも、空欄の入力（任意の変数）をたどって日時まで絞り込みます（v1.8.3）
+        from datetime import datetime, timedelta, timezone
+        from finfet_abs.azure.backend import BlobInfo
+        be = self.app.services["backend"]
+        now = datetime.now(timezone.utc)
+        names = []
+        for k in range(72):
+            t = now - timedelta(hours=k)
+            tail = f"y={t:%Y}/m={t:%m}/d={t:%d}/h={t:%H}/m=00/PT1H.json"
+            names.append("resourceId=/subscriptions/00000000-0000-0000-0000-00000000000a/resourceGroups/Rg-Mixed/"
+                         f"providers/Microsoft.KeyVault/vaults/kv-mixed/{tail}")
+            names.append("resourceId=/SUBSCRIPTIONS/00000000-0000-0000-0000-00000000000B/RESOURCEGROUPS/RG-UPPER/"
+                         f"PROVIDERS/MICROSOFT.KEYVAULT/VAULTS/KV-UPPER/{tail}")
+        be.add_blobs("stexample01", "insights-logs-casemix", [BlobInfo(n, size=1, last_modified=now) for n in names])
+        b = formats.build("resource-logs", {"category": "casemix", "rtype": "keyvault"})
+        b["variables"]["dt"] = {"type": "datetime", "path_timezone": "utc", "value": {"mode": "relative", "kind": "today"}}
+        cond = {"targets": [{"storage_account": "stexample01", "endpoint_suffix": "core.windows.net",
+                             "container": "insights-logs-casemix", "auth_kind": "account_key"}],
+                "path_pattern": b["path_pattern"], "variables": b["variables"], "input_timezone": "utc"}
+        be.requests.clear()
+        # 1 ページを小さくし、共通の prefix（resourceId=/）の 1 ページで終わらないようにします（終わる場合は分けません）
+        settings = self.app.settings
+        size = settings.get("search.page_size")
+        settings.update({"search.page_size": 10})
+        try:
+            sid = self.c.post("/api/v1/searches", {"condition": cond}).json()["search_id"]
+            end = time.time() + 30
+            while time.time() < end and self.c.get(f"/api/v1/searches/{sid}").json()["status"] == "running":
+                time.sleep(0.05)
+        finally:
+            settings.update({"search.page_size": size})
+        st = self.c.get(f"/api/v1/searches/{sid}").json()
+        today = f"y={now:%Y}/m={now:%m}/d={now:%d}/"
+        expect = [n for n in names if today in n]
+        self.assertEqual(st["matched_count"], len(expect))
+        lists = [r[2] for r in be.requests if r[0] == "list" and r[1] == "insights-logs-casemix"]
+        # 最初の 1 ページは共通の prefix（listing.list_target の試しの取得）。その後は、両方の表記の今日の階層だけを取得します
+        self.assertEqual(lists[0], "resourceId=/")
+        self.assertTrue(lists[1:] and all(today in pfx for pfx in lists[1:]), lists)
+        self.assertTrue(any(pfx.startswith("resourceId=/subscriptions/") for pfx in lists), lists)
+        self.assertTrue(any(pfx.startswith("resourceId=/SUBSCRIPTIONS/") for pfx in lists), lists)
 
     def test_1_suggest_values_from_names(self) -> None:
         # 前の変数（日時）が「任意」でも、年の階層ではなく VM の名前を返します

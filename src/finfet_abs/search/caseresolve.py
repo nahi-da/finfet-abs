@@ -5,9 +5,18 @@ Azure Monitor などが書き出すログの `resourceId=` の後の部分は、
 混ざったものがあります。実環境で確認）。既知の形式では、この部分を `(?i:…)` で書きます。
 
 `(?i:…)` の部分は prefix で絞り込めないため（7.3.3）、そのままではコンテナー全体を取得します。そこで、
-パスパターンが「文字そのもの」+「`(?i:` 文字そのもの …`)`」で始まる場合は、検索のときに `/` の区切りごとの
-一覧（walk）で実際の表記を求め、その部分を実際の表記の選択（`(?:A|B)`）に置き換えます。こうすると、
-prefix での絞り込みがこれまでどおり効きます。
+パスパターンが「文字そのもの」+「`(?i:…)`」で始まる場合は、検索のときに `/` の区切りごとの一覧（walk）で、
+`(?i:…)` の中の階層を先頭から順にたどり、実際の Blob 名の表記を求めます（narrow）。求めた表記の後ろには、
+残りのパスパターンから求めた prefix（日時など）をつなぎます。
+
+v1.8.2 までは、`(?i:…)` の中の先頭の「文字そのもの」の階層だけをたどっていました（変数の階層で止まり、
+例えば既知の形式でサブスクリプション ID を空欄にすると、`resourceId=/` までしか絞り込めませんでした）。
+v1.8.3 からは、変数（値を指定したもの・任意のもの）や正規表現の階層も、その条件に合う名前を残してたどります。
+パスパターン（正規表現）は変えず、prefix だけを求めます（変数の値の取り出しや照合は、これまでどおりです）。
+
+不変条件（prefix.py と同じ）: パスパターンに一致するすべての Blob 名は、いずれかの prefix で始まります。
+階層の名前は、パスパターンと同じ条件（大文字・小文字を区別しない）で照らし、条件に合う名前をすべて残すため、
+この条件は保たれます。名前の数が上限を超える階層や、一覧を最後まで取得できない階層では、その手前で止めます。
 """
 
 from __future__ import annotations
@@ -19,18 +28,18 @@ from typing import Callable
 _META = set(".^$*+?{}[]\\|()")
 _QUANT = set("*+?{")
 
-#: 求めた表記の候補の上限（これを超えたら置き換えずに、そのまま検索します）
+#: 求めた表記の候補の上限（これを超える階層の手前で、たどるのをやめます）
 MAX_CANDIDATES = 16
+#: たどるときの要求の上限（これを超える階層の手前で、たどるのをやめます）
+MAX_REQUESTS = 64
 
 
 @dataclass
 class CiHead:
-    """パスパターンの先頭の、表記を求められる部分。"""
+    """パスパターンの先頭の、大文字・小文字を区別しない部分。"""
 
     head: str  # (?i: の前の文字そのもの（正規表現を外した文字列）
-    ci_literal: str  # (?i: の中の先頭の、/ で終わる完全な階層の文字そのもの
     start: int  # パスパターンの中の (?i: の位置
-    lit_end: int  # パスパターンの中の、ci_literal の終わりの位置（(?i: の中）
     end: int  # パスパターンの中の、(?i:…) の閉じかっこの次の位置
 
 
@@ -49,8 +58,8 @@ def _literal_run(text: str, i: int, stop: str = "") -> tuple[str, int]:
             break
         else:
             ch, nxt = c, i + 1
-        if nxt < len(text) and text[nxt] in _QUANT:
-            break  # 後ろに量指定子があれば、文字そのものではありません
+        if nxt < len(text) and text[nxt] in _QUANT and not text.startswith("{{", nxt):
+            break  # 後ろに量指定子があれば、文字そのものではありません（「{{」は変数の始まり）
         out.append(ch)
         i = nxt
     return "".join(out), i
@@ -106,7 +115,7 @@ def _has_alternation(text: str) -> bool:
 
 
 def find(pattern: str) -> CiHead | None:
-    """パスパターンの先頭の、表記を求められる部分を探します。なければ None。"""
+    """パスパターンが「文字そのもの」+「(?i:…)」で始まれば、その位置を返します。なければ None。"""
     if pattern.startswith("/"):
         pattern = pattern[1:]
         offset = 1
@@ -119,47 +128,131 @@ def find(pattern: str) -> CiHead | None:
     # パターン全体の選択や、(?i: の中の直下の選択があると、先頭が決まらないため扱いません
     if end is None or _has_alternation(pattern) or _has_alternation(pattern[i + 4:end - 1]):
         return None
-    inner, j = _literal_run(pattern, i + 4, stop=")")
-    cut = inner.rfind("/")
-    if cut < 0:
-        return None
-    ci = inner[:cut + 1]
-    # ci の終わりの、パスパターンの中の位置を求めます（エスケープを含むため、読み直します）
-    k = i + 4
-    consumed = 0
-    while consumed < len(ci):
-        k += 2 if pattern[k] == "\\" else 1
-        consumed += 1
-    del j
-    return CiHead(head, ci, i + offset, k + offset, end + offset)
+    return CiHead(head, i + offset, end + offset)
 
 
-def resolve(walk: Callable[[str], list[str]], head: str, ci: str) -> list[str] | None:
-    """`/` の区切りごとの一覧で、ci の実際の表記を求めます。
+@dataclass
+class Narrowed:
+    """narrow の結果。prefix は head + 各 path + 残りのパスパターン（rest）から求めた prefix です。"""
 
-    walk(prefix) は、prefix の直下の名前（「階層名/」または Blob 名。prefix からの相対）を返す関数です。
-    戻り値: 実際の表記の一覧（空なら、一致する Blob はありません）。候補が多すぎる場合は None。
+    head: str
+    paths: list[str]  # (?i: の中の、たどった階層の実際の表記（head からの相対。「/」で終わる）
+    rest: str  # たどった階層より後ろのパスパターン
+    levels: int  # たどった階層の数
+    requests: int
+
+
+def _split_levels(inner: str) -> list[str]:
+    """(?i: の中を、直下の「/」ごとの階層に分けます（各階層は「/」で終わります。最後は「/」で終わらないことがあります）。"""
+    out: list[str] = []
+    depth = 0
+    in_class = False
+    start = 0
+    i = 0
+    while i < len(inner):
+        c = inner[i]
+        if c == "\\":
+            i += 2
+            continue
+        if inner.startswith("{{", i) and not in_class:
+            k = inner.find("}}", i)
+            i = k + 2 if k >= 0 else len(inner)
+            continue
+        if in_class:
+            if c == "]":
+                in_class = False
+        elif c == "[":
+            in_class = True
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+        elif c == "/" and depth == 0:
+            out.append(inner[start:i + 1])
+            start = i + 1
+        i += 1
+    if start < len(inner):
+        out.append(inner[start:])
+    return out
+
+
+def _single_level(seg: str) -> bool:
+    """階層（末尾の「/」を除く）が、1 つの階層の名前だけに一致するか（かっこの中に「/」がなく、量指定子で始まらない）。"""
+    if not seg or seg[0] in _QUANT and not seg.startswith("{{"):
+        return False
+    depth = 0
+    in_class = False
+    i = 0
+    while i < len(seg):
+        c = seg[i]
+        if c == "\\":
+            i += 2
+            continue
+        if seg.startswith("{{", i) and not in_class:
+            k = seg.find("}}", i)
+            i = k + 2 if k >= 0 else len(seg)
+            continue
+        if in_class:
+            if c == "]":
+                in_class = False
+        elif c == "[":
+            in_class = True
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+        elif c == "/":
+            return False
+        i += 1
+    return True
+
+
+def narrow(pattern: str, compile_level: Callable[[str], object], walk: Callable[[str], list[str]], *,
+           walk_limit: int, max_candidates: int = MAX_CANDIDATES, max_requests: int = MAX_REQUESTS) -> Narrowed | None:
+    """(?i: の中の階層を先頭からたどり、実際の表記を求めます。
+
+    - compile_level(text): 1 つの階層のパスパターン（末尾の「/」を除く）を、大文字・小文字を区別せずにコンパイルした
+      もの（match(name) が一致しなければ None を返すもの）。例外を出した階層の手前で止めます
+    - walk(prefix): prefix の直下の名前（「階層名/」または Blob 名。prefix からの相対）。walk_limit 件で打ち切られます
+
+    戻り値: 1 つも階層をたどれなかった場合は None。一致する階層がない（一致する Blob がない）場合は paths が空です。
     """
-    segments = [s + "/" for s in ci.split("/")[:-1]]
-    current = [""]
-    for seg in segments:
-        rx = re.compile(re.escape(seg), re.IGNORECASE)
+    found = find(pattern)
+    if found is None:
+        return None
+    levels = _split_levels(pattern[found.start + 4:found.end - 1])
+    paths = [""]
+    done = 0
+    requests = 0
+    for seg in levels:
+        if not seg.endswith("/") or not _single_level(seg[:-1]):
+            break
+        if requests + len(paths) > max_requests:
+            break
+        try:
+            matcher = compile_level(seg[:-1])
+        except Exception:  # noqa: BLE001
+            break
         nxt: list[str] = []
-        for c in current:
-            for child in walk(head + c):
-                if rx.fullmatch(child):
-                    nxt.append(c + child)
-        current = sorted(set(nxt))
-        if not current:
-            return []
-        if len(current) > MAX_CANDIDATES:
-            return None
-    return current
-
-
-def apply(pattern: str, found: CiHead, actual: list[str]) -> str:
-    """(?i: の中の先頭の部分を、実際の表記の選択に置き換えたパスパターン。"""
-    alt = "(?:" + "|".join(re.escape(a) for a in actual) + ")"
-    rest_inner = pattern[found.lit_end:found.end - 1]
-    tail = f"(?i:{rest_inner})" if rest_inner else ""
-    return pattern[:found.start] + alt + tail + pattern[found.end:]
+        complete = True
+        for c in paths:
+            requests += 1
+            children = walk(found.head + c)
+            if len(children) >= walk_limit:
+                complete = False  # 一覧を最後まで取得できない階層は、条件に合う名前を取りこぼすおそれがあります
+                break
+            nxt.extend(c + ch for ch in children if ch.endswith("/") and matcher.match(ch[:-1]) is not None)
+        if not complete:
+            break
+        nxt = sorted(set(nxt))
+        if not nxt:
+            return Narrowed(found.head, [], "", done + 1, requests)
+        if len(nxt) > max_candidates:
+            break
+        paths = nxt
+        done += 1
+    if done == 0:
+        return None
+    rest_inner = "".join(levels[done:])
+    rest = (f"(?i:{rest_inner})" if rest_inner else "") + pattern[found.end:]
+    return Narrowed(found.head, paths, rest, done, requests)
