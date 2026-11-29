@@ -351,7 +351,7 @@ export async function offerOnce() {
     width: 480,
     body: [
       h('p', { text: 'チュートリアルでは、架空のデータを使って、Blob を検索してダウンロードするまでの流れを体験できます。実際の Azure には接続しません。所要時間は約 8 分です。' }),
-      h('p', { class: 'muted', text: 'チュートリアルは、設定の「画面」から、いつでも始められます。' }),
+      h('p', { class: 'muted', text: 'チュートリアルは、設定の「ヘルプ」から、いつでも始められます。' }),
     ],
   });
   d.setFoot(h('span.push'), button('スキップ', () => d.close(true)), button('チュートリアルを始める', () => { d.close(true); launch(); }, { primary: true }));

@@ -69,8 +69,8 @@ def network_message(exc: BaseException, *, account: str | None = None, proxy: st
         text = str(e)
         if isinstance(e, requests.exceptions.ProxyError) or "ProxyError" in name:
             if "407" in text:
-                return ErrorInfo("ProxyAuthenticationRequired", "プロキシの認証が必要です。設定の「プロキシ」で ID とパスワードを入力してください。")
-            return ErrorInfo("ProxyConnectFailed", f"プロキシ「{proxy or '不明'}」に接続できません。設定の「プロキシ」を確認してください。")
+                return ErrorInfo("ProxyAuthenticationRequired", "プロキシの認証が必要です。設定の「ネットワーク」で、プロキシの ID とパスワードを入力してください。")
+            return ErrorInfo("ProxyConnectFailed", f"プロキシ「{proxy or '不明'}」に接続できません。設定の「ネットワーク」で、プロキシの設定を確認してください。")
         if isinstance(e, requests.exceptions.SSLError) or "SSLError" in name or "CERTIFICATE_VERIFY_FAILED" in text:
             return ErrorInfo("CertificateVerifyFailed", "通信の証明書を検証できません。通信を検査するプロキシを使用している場合は、組織の CA 証明書を設定の「追加の CA 証明書」に指定してください。")
         if isinstance(e, socket.gaierror) or "getaddrinfo failed" in text or "NameResolutionError" in name or \
