@@ -268,7 +268,10 @@ export async function render(ctx) {
       const kv = h('dl', { class: 'kv' });
       kv.append(h('dt', { class: 'muted', text: '接続先' }), h('dd', null, ...(c.targets || []).map((t) => h('div', { class: 'mono', text: `${t.storage_account}/${t.container}（${t.auth_kind || ''}）` }))),
         h('dt', { class: 'muted', text: 'パスパターン' }), h('dd', { class: 'mono', text: c.path_pattern }),
-        h('dt', { class: 'muted', text: '変数' }), h('dd', { class: 'mono', text: JSON.stringify(c.variables || {}) }));
+        h('dt', { class: 'muted', text: '変数' }), h('dd', null, ...((job.variables_detail || []).length
+          ? job.variables_detail.map((v) => h('div', { class: 'var-detail', title: `{{${v.name}}}（${v.type_label}）` },
+            h('span', { text: v.display }), h('span', { class: 'muted', text: `　${v.type_label}　${v.summary}` })))
+          : [h('span', { class: 'muted', text: 'なし' })])));
       body.append(kv, h('p', null, navButton('この条件で検索ページを開く', `/search?from-job=${id}`)));
     } else if (job.urls_summary) {
       body.append(h('p', { text: `URL で指定: ${num(job.urls_summary.count)} 件（${(job.urls_summary.accounts || []).join('、')}）` }));

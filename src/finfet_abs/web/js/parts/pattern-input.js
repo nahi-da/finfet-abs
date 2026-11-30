@@ -8,7 +8,7 @@ import { clear, h, isImeKey } from '../dom.js';
  * @param {(v: string) => void} opt.onInput
  * @param {string} [opt.placeholder]
  * @param {string} [opt.label]
- * @param {() => string[]} [opt.suggestions] `{{` の後の候補（変数の名前）
+ * @param {() => Array<string|{name: string, label?: string}>} [opt.suggestions] `{{` の後の候補（変数の名前と表示名）
  */
 export function patternInput(opt) {
   const back = h('div', { class: 'pi-back', 'aria-hidden': 'true' });
@@ -58,8 +58,11 @@ export function patternInput(opt) {
       list.hidden = true;
       return;
     }
-    const names = [...new Set((opt.suggestions ? opt.suggestions() : []))];
-    const items = [...names.map((n) => [n, `${n}}}`]), ['日時の変数（{{dt=YYYY}}）', 'dt=YYYY}}']];
+    const seen = new Set();
+    const vars = (opt.suggestions ? opt.suggestions() : []).map((x) => (typeof x === 'string' ? { name: x } : x))
+      .filter((x) => !seen.has(x.name) && seen.add(x.name));
+    const items = [...vars.map((x) => [x.label && x.label !== x.name ? `${x.name}（${x.label}）` : x.name, `${x.name}}}`]),
+      ['日時の変数（{{dt=YYYY}}）', 'dt=YYYY}}']];
     clear(list);
     for (const [label, ins] of items) {
       list.append(h('button', {

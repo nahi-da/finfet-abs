@@ -381,7 +381,7 @@ export async function render(ctx) {
     label: 'パスパターン',
     placeholder: 'y={{dt=YYYY}}/m={{dt=MM}}/d={{dt=DD}}/[^/]+\\.json',
     onInput: (v) => { state.path_pattern = v; save(); analyzeSoon(); },
-    suggestions: () => Object.keys(state.variables),
+    suggestions: () => Object.entries(state.variables).map(([n, v]) => ({ name: n, label: v.label })),
   });
   const patternErr = h('div', { class: 'field-error', hidden: true, role: 'alert' });
   const hint = h('div', { class: 'line', hidden: true });
@@ -503,7 +503,7 @@ export async function render(ctx) {
         save();
         drawVars();
         toast(`パスパターンに含まれていない変数を ${unused.length} 個削除しました。`);
-      }, { title: unused.join('、') }));
+      }, { title: unused.map((n) => (state.variables[n]?.label ? `${state.variables[n].label}（${n}）` : n)).join('、') }));
     }
     if (names.length || state.path_pattern) {
       actions.append(removeButton('パスパターンと変数をクリア', async () => {

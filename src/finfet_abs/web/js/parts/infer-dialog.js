@@ -147,7 +147,8 @@ export function openInferDialog(opt) {
         // 選択肢の変数の値（先頭の 3 個）を、パスパターンの下に示します
         const choices = Object.entries(c.variables || {}).filter(([, v]) => v.type === 'choice').map(([k, v]) => {
           const o = v.value.options;
-          return `${k}: ${o.slice(0, 3).join('、')}${o.length > 3 ? ` ほか ${num(o.length - 3)} 個` : ''}`;
+          const nm = v.label && v.label !== k ? `${v.label}（${k}）` : k;
+          return `${nm}: ${o.slice(0, 3).join('、')}${o.length > 3 ? ` ほか ${num(o.length - 3)} 個` : ''}`;
         });
         tb.append(h('tr', { title: c.examples.join('\n') },
           h('td', null, h('div', { class: 'mono', text: c.pattern }), choices.length ? h('div', { class: 'muted', text: `選択肢　${choices.join('　')}` }) : null),

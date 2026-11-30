@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 from datetime import datetime, timezone
 
-from finfet_abs.history.condition import clean_condition, variables_summary
+from finfet_abs.history.condition import clean_condition, var_display, variables_detail, variables_summary
 from finfet_abs.search import datetime_vars as dtv
 from finfet_abs.search.pattern import CompileContext, PatternError, compile_path
 from finfet_abs.search.prefix import compute as compute_prefix
@@ -47,6 +47,19 @@ class ChoiceTest(unittest.TestCase):
         out = clean_condition(cond)
         self.assertEqual(out["variables"]["vm"]["type"], "choice")
         self.assertEqual(variables_summary(out), "vm: web01, db01, batch01 ほか1件")
+
+    def test_label_in_summary_and_detail(self) -> None:
+        """表示名がある変数は「表示名（名前）」で示します（2026-11-30）。"""
+        v = choice(["web01", "db01"])
+        v["label"] = "VM 名"
+        cond = {"variables": {"vm": v, "dt": {"type": "datetime", "value": {"mode": "any"}}}}
+        self.assertEqual(var_display("vm", v), "VM 名（vm）")
+        self.assertEqual(var_display("dt", {}), "dt")
+        self.assertEqual(variables_summary(cond), "VM 名（vm）: web01, db01")
+        d = {x["name"]: x for x in variables_detail(cond)}
+        self.assertEqual(d["vm"]["display"], "VM 名（vm）")
+        self.assertEqual(d["vm"]["type_label"], "選択肢")
+        self.assertEqual(d["dt"]["summary"], "任意")
 
 
 if __name__ == "__main__":
