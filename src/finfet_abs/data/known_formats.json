@@ -12,7 +12,7 @@
       "path_template": "resourceId=/(?i:subscriptions/{sub}/resourceGroups/{rg}/providers/{rtype}/)y={{dt=YYYY}}/m={{dt=MM}}/d={{dt=DD}}/h={{dt=hh}}/m=00/PT1H\\.json",
       "inputs": [
         {"name": "category", "label": "ログのカテゴリ", "check": "^[A-Za-z0-9]+$", "lower": true, "required": true,
-         "suggest": ["StorageRead", "StorageWrite", "StorageDelete", "AuditEvent", "AzureFirewallApplicationRule", "AzureFirewallNetworkRule", "AppServiceHTTPLogs", "ApplicationGatewayAccessLog"]},
+         "suggest": ["StorageRead", "StorageWrite", "StorageDelete", "AuditEvent", "AzureFirewallApplicationRule", "AzureFirewallNetworkRule", "AppServiceHTTPLogs", "ApplicationGatewayAccessLog", "AppServiceConsoleLogs", "AppServiceAppLogs", "AppServiceAuditLogs", "AppServiceFileAuditLogs", "AppServiceIPSecAuditLogs", "AppServicePlatformLogs", "AppServiceAntivirusScanAuditLogs", "AppServiceAuthenticationLogs", "AppServiceEnvironmentPlatformLogs", "FunctionAppLogs", "AZFWNetworkRule", "AZFWApplicationRule", "AZFWNatRule", "AZFWThreatIntel", "AZFWDnsQuery", "AzureFirewallDnsProxy", "ApplicationGatewayPerformanceLog", "ApplicationGatewayFirewallLog", "NetworkSecurityGroupEvent", "NetworkSecurityGroupRuleCounter", "FrontDoorAccessLog", "FrontDoorWebApplicationFirewallLog", "FrontDoorHealthProbeLog", "GatewayDiagnosticLog", "TunnelDiagnosticLog", "RouteDiagnosticLog", "IKEDiagnosticLog", "P2SDiagnosticLog", "BastionAuditLogs", "AzurePolicyEvaluationDetails", "SQLSecurityAuditEvents", "Errors", "Timeouts", "Blocks", "Deadlocks", "DataPlaneRequests", "QueryRuntimeStatistics", "PostgreSQLLogs", "MySqlSlowLogs", "MySqlAuditLogs", "kube-apiserver", "kube-audit", "kube-audit-admin", "kube-controller-manager", "kube-scheduler", "cluster-autoscaler", "guard", "ContainerAppConsoleLogs", "ContainerAppSystemLogs", "ContainerRegistryLoginEvents", "ContainerRegistryRepositoryEvents", "GatewayLogs", "WorkflowRuntime", "OperationalLogs", "RuntimeAuditLogs", "ActivityRuns", "PipelineRuns", "TriggerRuns", "Audit", "RequestResponse", "OperationLogs"]},
         {"name": "sub", "label": "サブスクリプション ID", "check": "^[0-9A-Fa-f-]{36}$"},
         {"name": "rg", "label": "リソースグループ", "check": "^[-\\w._()]{1,90}$"},
         {"name": "rtype", "label": "リソースの種類", "kind": "select", "default": "storage-blob", "options": [
@@ -24,12 +24,45 @@
           {"id": "firewall", "label": "Microsoft.Network/azureFirewalls", "value": "Microsoft\\.Network/azureFirewalls/{resource}"},
           {"id": "appgw", "label": "Microsoft.Network/applicationGateways", "value": "Microsoft\\.Network/applicationGateways/{resource}"},
           {"id": "web", "label": "Microsoft.Web/sites", "value": "Microsoft\\.Web/sites/{resource}"},
+          {"id": "web-slot", "label": "Microsoft.Web/sites（デプロイスロット）", "value": "Microsoft\\.Web/sites/{resource}/slots/{{slot}}"},
+          {"id": "ase", "label": "Microsoft.Web/hostingEnvironments（App Service Environment）", "value": "Microsoft\\.Web/hostingEnvironments/{resource}"},
+          {"id": "sql-db", "label": "Microsoft.Sql/servers/databases", "value": "Microsoft\\.Sql/servers/{resource}/databases/{{database}}"},
+          {"id": "cosmos", "label": "Microsoft.DocumentDB/databaseAccounts（Cosmos DB）", "value": "Microsoft\\.DocumentDB/databaseAccounts/{resource}"},
+          {"id": "postgres", "label": "Microsoft.DBforPostgreSQL/flexibleServers", "value": "Microsoft\\.DBforPostgreSQL/flexibleServers/{resource}"},
+          {"id": "mysql", "label": "Microsoft.DBforMySQL/flexibleServers", "value": "Microsoft\\.DBforMySQL/flexibleServers/{resource}"},
+          {"id": "redis", "label": "Microsoft.Cache/redis", "value": "Microsoft\\.Cache/redis/{resource}"},
+          {"id": "aks", "label": "Microsoft.ContainerService/managedClusters（AKS）", "value": "Microsoft\\.ContainerService/managedClusters/{resource}"},
+          {"id": "containerapps", "label": "Microsoft.App/managedEnvironments（Container Apps）", "value": "Microsoft\\.App/managedEnvironments/{resource}"},
+          {"id": "acr", "label": "Microsoft.ContainerRegistry/registries", "value": "Microsoft\\.ContainerRegistry/registries/{resource}"},
+          {"id": "nsg", "label": "Microsoft.Network/networkSecurityGroups", "value": "Microsoft\\.Network/networkSecurityGroups/{resource}"},
+          {"id": "frontdoor", "label": "Microsoft.Cdn/profiles（Front Door・CDN）", "value": "Microsoft\\.Cdn/profiles/{resource}"},
+          {"id": "frontdoor-classic", "label": "Microsoft.Network/frontDoors（Front Door クラシック）", "value": "Microsoft\\.Network/frontDoors/{resource}"},
+          {"id": "vpngw", "label": "Microsoft.Network/virtualNetworkGateways", "value": "Microsoft\\.Network/virtualNetworkGateways/{resource}"},
+          {"id": "bastion", "label": "Microsoft.Network/bastionHosts", "value": "Microsoft\\.Network/bastionHosts/{resource}"},
+          {"id": "lb", "label": "Microsoft.Network/loadBalancers", "value": "Microsoft\\.Network/loadBalancers/{resource}"},
+          {"id": "pip", "label": "Microsoft.Network/publicIPAddresses", "value": "Microsoft\\.Network/publicIPAddresses/{resource}"},
+          {"id": "apim", "label": "Microsoft.ApiManagement/service", "value": "Microsoft\\.ApiManagement/service/{resource}"},
+          {"id": "logic", "label": "Microsoft.Logic/workflows（Logic Apps）", "value": "Microsoft\\.Logic/workflows/{resource}"},
+          {"id": "eventhub", "label": "Microsoft.EventHub/namespaces", "value": "Microsoft\\.EventHub/namespaces/{resource}"},
+          {"id": "servicebus", "label": "Microsoft.ServiceBus/namespaces", "value": "Microsoft\\.ServiceBus/namespaces/{resource}"},
+          {"id": "adf", "label": "Microsoft.DataFactory/factories", "value": "Microsoft\\.DataFactory/factories/{resource}"},
+          {"id": "synapse", "label": "Microsoft.Synapse/workspaces", "value": "Microsoft\\.Synapse/workspaces/{resource}"},
+          {"id": "databricks", "label": "Microsoft.Databricks/workspaces", "value": "Microsoft\\.Databricks/workspaces/{resource}"},
+          {"id": "cognitive", "label": "Microsoft.CognitiveServices/accounts（Azure AI サービスなど）", "value": "Microsoft\\.CognitiveServices/accounts/{resource}"},
+          {"id": "search", "label": "Microsoft.Search/searchServices", "value": "Microsoft\\.Search/searchServices/{resource}"},
+          {"id": "appinsights", "label": "Microsoft.Insights/components（Application Insights）", "value": "Microsoft\\.Insights/components/{resource}"},
+          {"id": "law", "label": "Microsoft.OperationalInsights/workspaces", "value": "Microsoft\\.OperationalInsights/workspaces/{resource}"},
+          {"id": "automation", "label": "Microsoft.Automation/automationAccounts", "value": "Microsoft\\.Automation/automationAccounts/{resource}"},
+          {"id": "rsv", "label": "Microsoft.RecoveryServices/vaults", "value": "Microsoft\\.RecoveryServices/vaults/{resource}"},
+          {"id": "eventgrid", "label": "Microsoft.EventGrid/topics", "value": "Microsoft\\.EventGrid/topics/{resource}"},
+          {"id": "iothub", "label": "Microsoft.Devices/IotHubs", "value": "Microsoft\\.Devices/IotHubs/{resource}"},
+          {"id": "batch", "label": "Microsoft.Batch/batchAccounts", "value": "Microsoft\\.Batch/batchAccounts/{resource}"},
           {"id": "other", "label": "そのほか", "value": "[^/]+/[^/]+/{resource}(?:/[^/]+/[^/]+)*"}
         ]},
         {"name": "resource", "label": "リソース名", "check": "^[-\\w.]{1,80}$"}
       ],
       "path_timezone": "utc",
-      "notes": ["リソース ID の部分は、大文字・小文字を区別せずに照合します（Azure が出力する表記は、リソースの種類や作成された時期によって、すべて大文字の場合と大文字・小文字が混在する場合があります）。検索時に実際の表記を確認して取得します。", "現在の時間の Blob は書き込み中です。"],
+      "notes": ["リソース ID の部分は、大文字・小文字を区別せずに照合します（Azure が出力する表記は、リソースの種類や作成された時期によって、すべて大文字の場合と大文字・小文字が混在する場合があります）。検索時に実際の表記を確認して取得します。", "現在の時間の Blob は書き込み中です。", "App Service の診断設定（AppServiceHTTPLogs など）は、アプリ（Microsoft.Web/sites）とデプロイスロット（sites/slots）で、リソース ID の形が違います。スロットのログは「Microsoft.Web/sites（デプロイスロット）」を選んでください。"],
       "verified": true,
       "verified_note": "構造は確認済みです。リソースの種類ごとの下位の階層は未確認です。",
       "examples": [
@@ -41,8 +74,12 @@
          "blob": "resourceId=/SUBSCRIPTIONS/00000000-0000-0000-0000-000000000000/RESOURCEGROUPS/RG-EXAMPLE/PROVIDERS/MICROSOFT.KEYVAULT/VAULTS/KV-EXAMPLE/y=2026/m=11/d=20/h=09/m=00/PT1H.json"},
         {"inputs": {"category": "AzureFirewallNetworkRule", "rtype": "other"},
          "container": "insights-logs-azurefirewallnetworkrule",
-         "blob": "resourceId=/SUBSCRIPTIONS/00000000-0000-0000-0000-000000000000/RESOURCEGROUPS/RG-EXAMPLE/PROVIDERS/MICROSOFT.NETWORK/AZUREFIREWALLS/FW-EXAMPLE/y=2026/m=01/d=02/h=23/m=00/PT1H.json"}
-      ]
+         "blob": "resourceId=/SUBSCRIPTIONS/00000000-0000-0000-0000-000000000000/RESOURCEGROUPS/RG-EXAMPLE/PROVIDERS/MICROSOFT.NETWORK/AZUREFIREWALLS/FW-EXAMPLE/y=2026/m=01/d=02/h=23/m=00/PT1H.json"},
+        {"inputs": {"category": "AppServiceHTTPLogs", "rtype": "web-slot"},
+         "container": "insights-logs-appservicehttplogs",
+         "blob": "resourceId=/SUBSCRIPTIONS/00000000-0000-0000-0000-000000000000/RESOURCEGROUPS/RG-EXAMPLE/PROVIDERS/MICROSOFT.WEB/SITES/APP-EXAMPLE/SLOTS/STAGING/y=2026/m=11/d=20/h=09/m=00/PT1H.json"}
+      ],
+      "var_labels": {"slot": "デプロイスロット", "database": "データベース"}
     },
     {
       "id": "activity-logs",
@@ -57,11 +94,13 @@
       ],
       "path_timezone": "utc",
       "notes": ["リソース ID の部分は、大文字・小文字を区別せずに照合します（Azure が出力する表記は、リソースの種類や作成された時期によって、すべて大文字の場合と大文字・小文字が混在する場合があります）。検索時に実際の表記を確認して取得します。", "現在の時間の Blob は書き込み中です。"],
-      "verified": false,
+      "verified": true,
       "examples": [
-        {"inputs": {}, "container": "insights-activity-logs",
+        {"inputs": {},
+         "container": "insights-activity-logs",
          "blob": "resourceId=/SUBSCRIPTIONS/00000000-0000-0000-0000-000000000000/y=2026/m=11/d=20/h=09/m=00/PT1H.json"}
-      ]
+      ],
+      "verified_note": "パスは公式ドキュメントで確認済みです。"
     },
     {
       "id": "metrics",
@@ -80,7 +119,8 @@
       "notes": ["リソース ID の部分は、大文字・小文字を区別せずに照合します（Azure が出力する表記は、リソースの種類や作成された時期によって、すべて大文字の場合と大文字・小文字が混在する場合があります）。検索時に実際の表記を確認して取得します。", "現在の時間の Blob は書き込み中です。"],
       "verified": false,
       "examples": [
-        {"inputs": {"resource": "kv-example"}, "container": "insights-metrics-pt1m",
+        {"inputs": {"resource": "kv-example"},
+         "container": "insights-metrics-pt1m",
          "blob": "resourceId=/SUBSCRIPTIONS/00000000-0000-0000-0000-000000000000/RESOURCEGROUPS/RG-EXAMPLE/PROVIDERS/MICROSOFT.KEYVAULT/VAULTS/KV-EXAMPLE/y=2026/m=11/d=20/h=09/m=00/PT1H.json"}
       ]
     },
@@ -93,7 +133,8 @@
       "container_template": "am-{table}",
       "path_template": "WorkspaceResourceId=/(?i:subscriptions/{sub}/resourcegroups/{rg}/providers/microsoft\\.operationalinsights/workspaces/{ws}/)y={{dt=YYYY}}/m={{dt=MM}}/d={{dt=DD}}/h={{dt=hh}}/m={{dt=mm}}/PT05M(?:_\\d+)?\\.json",
       "inputs": [
-        {"name": "table", "label": "テーブル名", "check": "^[A-Za-z0-9_]+$", "lower": true, "required": true, "suggest": ["SecurityEvent", "Syslog", "AzureActivity", "AzureDiagnostics"]},
+        {"name": "table", "label": "テーブル名", "check": "^[A-Za-z0-9_]+$", "lower": true, "required": true,
+         "suggest": ["SecurityEvent", "Syslog", "AzureActivity", "AzureDiagnostics"]},
         {"name": "sub", "label": "サブスクリプション ID", "check": "^[0-9A-Fa-f-]{36}$"},
         {"name": "rg", "label": "リソースグループ", "check": "^[-\\w._()]{1,90}$"},
         {"name": "ws", "label": "ワークスペース名", "check": "^[-\\w]{1,63}$"}
@@ -103,13 +144,34 @@
       "verified": true,
       "verified_note": "構造は確認済みです。リソース ID の部分の大文字・小文字は未確認です。",
       "examples": [
-        {"inputs": {"table": "SecurityEvent", "ws": "law-example"}, "container": "am-securityevent",
+        {"inputs": {"table": "SecurityEvent", "ws": "law-example"},
+         "container": "am-securityevent",
          "blob": "WorkspaceResourceId=/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/rg-example/providers/microsoft.operationalinsights/workspaces/law-example/y=2026/m=11/d=20/h=09/m=05/PT05M_1.json"}
       ]
     },
     {
+      "id": "activity-logs-legacy",
+      "group": "Azure Monitor",
+      "name": "アクティビティログ（従来のログプロファイル）",
+      "description": "従来のログプロファイルでストレージアカウントにエクスポートしたアクティビティログ。ログプロファイルは 2026 年 9 月に廃止されましたが、出力済みの Blob は残ります。",
+      "container_regex": "^insights-operational-logs$",
+      "container_template": "insights-operational-logs",
+      "path_template": "name=default/resourceId=/(?i:subscriptions/{sub}/)y={{dt=YYYY}}/m={{dt=MM}}/d={{dt=DD}}/h={{dt=hh}}/m=00/PT1H\\.json",
+      "inputs": [
+        {"name": "sub", "label": "サブスクリプション ID", "check": "^[0-9A-Fa-f-]{36}$"}
+      ],
+      "path_timezone": "utc",
+      "notes": ["パスの形式は未確認です（現在の公式ドキュメントには記載がありません）。Blob が見つからない場合は、パスパターンを修正してください。"],
+      "verified": false,
+      "examples": [
+        {"inputs": {},
+         "container": "insights-operational-logs",
+         "blob": "name=default/resourceId=/SUBSCRIPTIONS/00000000-0000-0000-0000-000000000000/y=2025/m=06/d=20/h=09/m=00/PT1H.json"}
+      ]
+    },
+    {
       "id": "entra-logs",
-      "group": "Microsoft Entra ID",
+      "group": "Microsoft Entra ID・Defender",
       "name": "サインインログ・監査ログ",
       "description": "Microsoft Entra ID の診断設定でストレージアカウントに送信したログ。",
       "container_regex": "^insights-logs-(?:auditlogs|signinlogs|noninteractiveusersigninlogs|serviceprincipalsigninlogs|managedidentitysigninlogs|provisioninglogs|adfssigninlogs|riskyusers|userriskevents|microsoftgraphactivitylogs)$",
@@ -124,7 +186,30 @@
       "notes": ["パスの形式は未確認です。Blob が見つからない場合は、パスパターンを修正してください。"],
       "verified": false,
       "examples": [
-        {"inputs": {"category": "SignInLogs"}, "container": "insights-logs-signinlogs",
+        {"inputs": {"category": "SignInLogs"},
+         "container": "insights-logs-signinlogs",
+         "blob": "tenantId=00000000-0000-0000-0000-000000000000/y=2026/m=11/d=20/h=09/m=00/PT1H.json"}
+      ]
+    },
+    {
+      "id": "defender-xdr-streaming",
+      "group": "Microsoft Entra ID・Defender",
+      "name": "Microsoft Defender XDR のストリーミング API",
+      "description": "Microsoft Defender XDR（Defender for Endpoint など）の高度な検索のイベントを、ストリーミング API でストレージアカウントに送信したもの。イベントの種類ごとにコンテナーが作られます。",
+      "container_regex": "^insights-logs-advancedhunting-[a-z]+$",
+      "container_template": "insights-logs-advancedhunting-{table}",
+      "path_template": "tenantId={tenant}/y={{dt=YYYY}}/m={{dt=MM}}/d={{dt=DD}}/h={{dt=hh}}/m=00/PT1H\\.json",
+      "inputs": [
+        {"name": "table", "label": "イベントの種類", "check": "^[A-Za-z]+$", "lower": true, "required": true,
+         "suggest": ["DeviceEvents", "DeviceProcessEvents", "DeviceNetworkEvents", "DeviceFileEvents", "DeviceRegistryEvents", "DeviceLogonEvents", "DeviceImageLoadEvents", "DeviceInfo", "DeviceNetworkInfo", "AlertInfo", "AlertEvidence", "EmailEvents", "EmailAttachmentInfo", "EmailUrlInfo", "EmailPostDeliveryEvents", "UrlClickEvents", "IdentityLogonEvents", "IdentityQueryEvents", "IdentityDirectoryEvents", "CloudAppEvents"]},
+        {"name": "tenant", "label": "テナント ID", "check": "^[0-9A-Fa-f-]{36}$"}
+      ],
+      "path_timezone": "utc",
+      "notes": ["パスの形式は未確認です（公式ドキュメントにはコンテナーごとに作られることだけが書かれています）。Blob が見つからない場合は、パスパターンを修正してください。"],
+      "verified": false,
+      "examples": [
+        {"inputs": {"table": "DeviceEvents"},
+         "container": "insights-logs-advancedhunting-deviceevents",
          "blob": "tenantId=00000000-0000-0000-0000-000000000000/y=2026/m=11/d=20/h=09/m=00/PT1H.json"}
       ]
     },
@@ -145,7 +230,8 @@
       "notes": ["パスの形式は未確認です（ドキュメントによって flowLogResourceID= 以降の形式が異なります）。"],
       "verified": false,
       "examples": [
-        {"inputs": {"region": "japaneast"}, "container": "insights-logs-flowlogflowevent",
+        {"inputs": {"region": "japaneast"},
+         "container": "insights-logs-flowlogflowevent",
          "blob": "flowLogResourceID=/00000000-0000-0000-0000-000000000000_NETWORKWATCHERRG/NETWORKWATCHER_JAPANEAST_vnet-example-flowlog/y=2026/m=11/d=20/h=09/m=00/macAddress=000D3A000000/PT1H.json"}
       ]
     },
@@ -166,13 +252,104 @@
       "notes": ["リソース ID の部分は、大文字・小文字を区別せずに照合します（Azure が出力する表記は、リソースの種類や作成された時期によって、すべて大文字の場合と大文字・小文字が混在する場合があります）。検索時に実際の表記を確認して取得します。"],
       "verified": false,
       "examples": [
-        {"inputs": {"nsg": "nsg-example"}, "container": "insights-logs-networksecuritygroupflowevent",
+        {"inputs": {"nsg": "nsg-example"},
+         "container": "insights-logs-networksecuritygroupflowevent",
          "blob": "resourceId=/SUBSCRIPTIONS/00000000-0000-0000-0000-000000000000/RESOURCEGROUPS/RG-EXAMPLE/PROVIDERS/MICROSOFT.NETWORK/NETWORKSECURITYGROUPS/NSG-EXAMPLE/y=2026/m=11/d=20/h=09/m=00/macAddress=000D3A000000/PT1H.json"}
       ]
     },
     {
+      "id": "packet-capture",
+      "group": "ネットワーク",
+      "name": "Network Watcher のパケットキャプチャ",
+      "description": "Network Watcher のパケットキャプチャで、ストレージアカウントに保存した .cap ファイル（仮想マシン）。",
+      "container_regex": "^network-watcher-logs$",
+      "container_template": "network-watcher-logs",
+      "path_template": "(?i:subscriptions/{sub}/resourcegroups/{rg}/providers/microsoft\\.compute/virtualmachines/{vm}/){{dt=YYYY}}/{{dt=MM}}/{{dt=DD}}/packetcapture_{{dt=hh}}_{{dt=mm}}_{{dt=ss}}_\\d{3}\\.cap",
+      "inputs": [
+        {"name": "sub", "label": "サブスクリプション ID", "check": "^[0-9A-Fa-f-]{36}$"},
+        {"name": "rg", "label": "リソースグループ", "check": "^[-\\w._()]{1,90}$"},
+        {"name": "vm", "label": "仮想マシン名", "check": "^[-\\w.]{1,64}$"}
+      ],
+      "path_timezone": "utc",
+      "notes": ["キャプチャの間は一時的な場所に保存され、キャプチャが終わってからコンテナーに置かれます。", "仮想マシンスケールセットのキャプチャは、パスの形が違います。作成後にパスパターンを修正してください。"],
+      "verified": true,
+      "verified_note": "パスは公式ドキュメントの例で確認済みです。",
+      "examples": [
+        {"inputs": {"vm": "vm-example"},
+         "container": "network-watcher-logs",
+         "blob": "subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/rg-example/providers/microsoft.compute/virtualmachines/vm-example/2026/11/20/packetcapture_09_15_00_123.cap"}
+      ]
+    },
+    {
+      "id": "sql-audit",
+      "group": "アプリ・データベース",
+      "name": "Azure SQL Database の監査ログ",
+      "description": "Azure SQL Database の監査ログ（.xel）。",
+      "container_regex": "^sqldbauditlogs$",
+      "container_template": "sqldbauditlogs",
+      "path_template": "{server}/{database}/{{audit}}/{{dt=YYYY-MM-DD}}/[^/]+\\.xel",
+      "inputs": [
+        {"name": "server", "label": "サーバー名", "check": "^[-a-z0-9]{1,63}$"},
+        {"name": "database", "label": "データベース名", "check": "^[^/]{1,128}$"}
+      ],
+      "path_timezone": "utc",
+      "notes": ["サーバーの監査は、新しい形式ではデータベースの部分が master になります。"],
+      "verified": true,
+      "verified_note": "構造は確認済みです。ファイル名の形式は未確認です。",
+      "examples": [
+        {"inputs": {"server": "sql-example"},
+         "container": "sqldbauditlogs",
+         "blob": "sql-example/db-example/SqlDbAuditing_Audit/2026-11-20/09_15_00_123_0.xel"}
+      ]
+    },
+    {
+      "id": "appservice-blob-logs",
+      "group": "アプリ・データベース",
+      "name": "App Service のログ（Blob に保存）",
+      "description": "App Service の「App Service ログ」で、アプリケーションのログ（Blob）・Web サーバーのログ（Storage）を保存したもの。診断設定のログではありません。",
+      "container_regex": null,
+      "container_template": "{container}",
+      "path_template": "(?i:{app}/){{dt=YYYY}}/{{dt=MM}}/{{dt=DD}}/{{dt=hh}}/[^/]+",
+      "inputs": [
+        {"name": "container", "label": "コンテナー", "check": "^[$a-z0-9][a-z0-9-]{1,62}$", "container_only": true},
+        {"name": "app", "label": "アプリ名", "check": "^[-\\w]{1,60}$"}
+      ],
+      "path_timezone": "utc",
+      "notes": ["パスの形式は未確認です（公式ドキュメントには、アプリ名のフォルダーに保存されることだけが書かれています）。Blob が見つからない場合は、パスパターンを修正してください。", "アプリケーションのログを Blob に保存できるのは、Windows の .NET のアプリだけです。"],
+      "verified": false,
+      "examples": [
+        {"inputs": {"app": "app-example"},
+         "container": "",
+         "blob": "app-example/2026/11/20/09/a1b2c3-1234.applicationLog.csv"}
+      ]
+    },
+    {
+      "id": "appinsights-export",
+      "group": "アプリ・データベース",
+      "name": "Application Insights の連続エクスポート（廃止）",
+      "description": "Application Insights の連続エクスポートで出力したテレメトリ。機能は 2024 年 2 月に廃止されましたが、出力済みの Blob は残ります。",
+      "container_regex": null,
+      "container_template": "{container}",
+      "path_template": "{app}_{ikey}/{{type}}/{{dt=YYYY-MM-DD}}/{{dt=hh}}/[^/]+\\.blob",
+      "inputs": [
+        {"name": "container", "label": "コンテナー", "check": "^[$a-z0-9][a-z0-9-]{1,62}$", "container_only": true},
+        {"name": "app", "label": "Application Insights のリソース名（小文字）", "check": "^[-\\w.()]{1,260}$", "lower": true},
+        {"name": "ikey", "label": "インストルメンテーションキー（ハイフンなし）", "check": "^[0-9A-Fa-f]{32}$", "lower": true}
+      ],
+      "var_labels": {"type": "テレメトリの種類"},
+      "path_timezone": "utc",
+      "notes": ["日時は、Blob を出力した時刻（UTC）です。テレメトリの種類（Requests・Exceptions など）は、type の変数で絞り込めます。"],
+      "verified": true,
+      "verified_note": "パスは公式ドキュメント（廃止の機能の資料）で確認済みです。",
+      "examples": [
+        {"inputs": {"app": "appi-example"},
+         "container": "",
+         "blob": "appi-example_0123456789abcdef0123456789abcdef/Requests/2024-01-20/09/0a1b2c3d-0000-0000-0000-000000000000_20240120_091500.blob"}
+      ]
+    },
+    {
       "id": "storage-analytics",
-      "group": "Storage",
+      "group": "ストレージアカウントの機能",
       "name": "Storage Analytics（$logs）",
       "description": "クラシックの Storage Analytics のログ。",
       "container_regex": "^\\$logs$",
@@ -190,13 +367,17 @@
       "notes": ["$logs はコンテナーの一覧に表示されません。", "ログの時刻は、その時間帯に完了した要求の時刻です。書き込まれるまでに最大で 1 時間程度の遅れがあります。"],
       "verified": true,
       "examples": [
-        {"inputs": {}, "container": "$logs", "blob": "blob/2026/11/20/0900/000001.log"},
-        {"inputs": {"service": "queue"}, "container": "$logs", "blob": "queue/2026/11/20/2300/000012.log"}
+        {"inputs": {},
+         "container": "$logs",
+         "blob": "blob/2026/11/20/0900/000001.log"},
+        {"inputs": {"service": "queue"},
+         "container": "$logs",
+         "blob": "queue/2026/11/20/2300/000012.log"}
       ]
     },
     {
       "id": "change-feed-log",
-      "group": "Storage",
+      "group": "ストレージアカウントの機能",
       "name": "変更フィード（ログ）",
       "description": "BLOB の変更フィードのログ（.avro）。",
       "container_regex": "^\\$blobchangefeed$",
@@ -207,12 +388,14 @@
       "notes": ["log/ の後の番号（シャード）の桁数は未確認です。"],
       "verified": true,
       "examples": [
-        {"inputs": {}, "container": "$blobchangefeed", "blob": "log/00/2026/11/20/0900/00000.avro"}
+        {"inputs": {},
+         "container": "$blobchangefeed",
+         "blob": "log/00/2026/11/20/0900/00000.avro"}
       ]
     },
     {
       "id": "change-feed-segment",
-      "group": "Storage",
+      "group": "ストレージアカウントの機能",
       "name": "変更フィード（セグメント）",
       "description": "BLOB の変更フィードのセグメントのファイル（meta.json）。",
       "container_regex": "^\\$blobchangefeed$",
@@ -223,12 +406,14 @@
       "notes": [],
       "verified": true,
       "examples": [
-        {"inputs": {}, "container": "$blobchangefeed", "blob": "idx/segments/2026/11/20/0900/meta.json"}
+        {"inputs": {},
+         "container": "$blobchangefeed",
+         "blob": "idx/segments/2026/11/20/0900/meta.json"}
       ]
     },
     {
       "id": "inventory-data",
-      "group": "Storage",
+      "group": "ストレージアカウントの機能",
       "name": "BLOB インベントリ",
       "description": "BLOB インベントリのデータ（CSV・Parquet）。",
       "container_regex": null,
@@ -242,13 +427,17 @@
       "notes": ["ファイル名の番号の形式は未確認です。"],
       "verified": true,
       "examples": [
-        {"inputs": {"container": "inventory"}, "container": "inventory", "blob": "2026/11/20/01-23-45/daily-rule/daily-rule_1.csv"},
-        {"inputs": {"rule": "weekly"}, "container": "", "blob": "2026/11/20/01-23-45/weekly/weekly_12.parquet"}
+        {"inputs": {"container": "inventory"},
+         "container": "inventory",
+         "blob": "2026/11/20/01-23-45/daily-rule/daily-rule_1.csv"},
+        {"inputs": {"rule": "weekly"},
+         "container": "",
+         "blob": "2026/11/20/01-23-45/weekly/weekly_12.parquet"}
       ]
     },
     {
       "id": "inventory-manifest",
-      "group": "Storage",
+      "group": "ストレージアカウントの機能",
       "name": "BLOB インベントリ（マニフェスト）",
       "description": "BLOB インベントリのマニフェスト。",
       "container_regex": null,
@@ -262,12 +451,14 @@
       "notes": [],
       "verified": true,
       "examples": [
-        {"inputs": {}, "container": "", "blob": "2026/11/20/01-23-45/daily-rule/daily-rule-manifest.json"}
+        {"inputs": {},
+         "container": "",
+         "blob": "2026/11/20/01-23-45/daily-rule/daily-rule-manifest.json"}
       ]
     },
     {
       "id": "eventhubs-capture",
-      "group": "そのほか",
+      "group": "コスト・そのほか",
       "name": "Event Hubs のキャプチャ",
       "description": "Event Hubs のキャプチャ（既定の名前の形式）。",
       "container_regex": null,
@@ -283,27 +474,62 @@
       "verified": true,
       "verified_note": "要素は確認済みです。名前空間・イベントハブの名前の大文字・小文字は未確認です。",
       "examples": [
-        {"inputs": {"namespace": "ehns-example"}, "container": "", "blob": "ehns-example/eh-example/0/2026/11/20/09/15/00.avro"}
+        {"inputs": {"namespace": "ehns-example"},
+         "container": "",
+         "blob": "ehns-example/eh-example/0/2026/11/20/09/15/00.avro"}
       ]
     },
     {
-      "id": "sql-audit",
-      "group": "そのほか",
-      "name": "Azure SQL Database の監査ログ",
-      "description": "Azure SQL Database の監査ログ（.xel）。",
-      "container_regex": "^sqldbauditlogs$",
-      "container_template": "sqldbauditlogs",
-      "path_template": "{server}/{database}/{{audit}}/{{dt=YYYY-MM-DD}}/[^/]+\\.xel",
+      "id": "cost-exports",
+      "group": "コスト・そのほか",
+      "name": "Cost Management のエクスポート",
+      "description": "Cost Management のエクスポートで出力したコストのデータ（CSV・Parquet と manifest.json）。フォルダーは対象の期間（YYYYMMDD-YYYYMMDD）ごとです。",
+      "container_regex": null,
+      "container_template": "{container}",
+      "path_template": "{directory}/{export}/{{dt=YYYYMMDD}}-\\d{8}/(?:[^/]+/)?[^/]+",
       "inputs": [
-        {"name": "server", "label": "サーバー名", "check": "^[-a-z0-9]{1,63}$"},
-        {"name": "database", "label": "データベース名", "check": "^[^/]{1,128}$"}
+        {"name": "container", "label": "コンテナー", "check": "^[$a-z0-9][a-z0-9-]{1,62}$", "container_only": true},
+        {"name": "directory", "label": "ディレクトリ", "check": "^[^\\\\]{1,512}$"},
+        {"name": "export", "label": "エクスポートの名前", "check": "^[-\\w]{1,64}$"}
+      ],
+      "datetime_default": {"mode": "relative", "kind": "this_month"},
+      "path_timezone": "utc",
+      "notes": ["日時は、対象の期間の開始日です（既定は今月）。", "新しいエクスポートは、実行ごとのフォルダー（実行 ID）の下に、分割したファイルと manifest.json を置きます。従来のエクスポートは、期間のフォルダーの直下に CSV を置きます。どちらも一致します。"],
+      "verified": true,
+      "verified_note": "パスは公式ドキュメントで確認済みです。ファイル名は未確認です。",
+      "examples": [
+        {"inputs": {"directory": "cost", "export": "daily-actual"},
+         "container": "",
+         "blob": "cost/daily-actual/20261101-20261130/0a1b2c3d-0000-0000-0000-000000000000/part_0_0001.csv.gz"},
+        {"inputs": {"directory": "cost", "export": "daily-actual"},
+         "container": "",
+         "blob": "cost/daily-actual/20261101-20261130/daily-actual_0a1b2c3d-0000-0000-0000-000000000000.csv"}
+      ]
+    },
+    {
+      "id": "boot-diagnostics",
+      "group": "コスト・そのほか",
+      "name": "仮想マシンのブート診断（カスタムのストレージアカウント）",
+      "description": "ブート診断で、カスタムのストレージアカウントに保存したシリアルログとスクリーンショット。マネージドのストレージアカウントの場合は、Blob を取得できません。",
+      "container_regex": "^bootdiagnostics-[a-z0-9]{1,9}-[0-9a-f-]{36}$",
+      "container_template": "{container}",
+      "path_template": "{vm}\\.[0-9a-fA-F-]{36}\\.{file}",
+      "inputs": [
+        {"name": "container", "label": "コンテナー", "check": "^[$a-z0-9][a-z0-9-]{1,62}$", "container_only": true},
+        {"name": "vm", "label": "仮想マシン名", "check": "^[-\\w.]{1,64}$"},
+        {"name": "file", "label": "ファイル", "kind": "select", "default": "serial", "options": [
+          {"id": "serial", "label": "シリアルログ（serialconsole.log）", "value": "serialconsole\\.log"},
+          {"id": "screenshot", "label": "スクリーンショット（screenshot.bmp）", "value": "screenshot\\.bmp"},
+          {"id": "both", "label": "両方", "value": "(?:serialconsole\\.log|screenshot\\.bmp)"}
+        ]}
       ],
       "path_timezone": "utc",
-      "notes": ["サーバーの監査は、新しい形式ではデータベースの部分が master になります。"],
-      "verified": true,
-      "verified_note": "構造は確認済みです。ファイル名の形式は未確認です。",
+      "notes": ["パスの形式は未確認です（公式ドキュメントに記載がありません）。日時を含まないため、期間では絞り込めません。"],
+      "verified": false,
       "examples": [
-        {"inputs": {"server": "sql-example"}, "container": "sqldbauditlogs", "blob": "sql-example/db-example/SqlDbAuditing_Audit/2026-11-20/09_15_00_123_0.xel"}
+        {"inputs": {"vm": "vm-example"},
+         "container": "",
+         "blob": "vm-example.0a1b2c3d-0000-0000-0000-000000000000.serialconsole.log"}
       ]
     }
   ]

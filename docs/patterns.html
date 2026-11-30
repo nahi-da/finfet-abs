@@ -49,23 +49,31 @@
 </ul>
 <h2>既知の形式</h2>
 <p>検索ページの [既知の形式から作成] で形式を選択すると、コンテナーとパスパターンを作成します。リソース ID の部分は、大文字・小文字が異なっていても一致します。</p>
+<p>「（未確認）」の形式は、パスの形式を公式のドキュメントで確認できなかったものです。Blob が見つからない場合は、作成したパスパターンを修正してください。リソースログの「リソースの種類」は、接続先を追加してあれば、コンテナーにある Blob の名前から自動で選択されます（App Service のデプロイスロット・SQL Database など、40 種類以上の種類と「そのほか」から選択できます）。</p>
 <table>
 <thead><tr><th>分類</th><th>名前</th><th>コンテナー</th><th>説明</th></tr></thead>
 <tbody>
-<tr><td>Azure Monitor</td><td>リソースログ（診断設定）</td><td><code>insights-logs-{category}</code></td><td>診断設定でストレージアカウントに送信したリソースログ。1 時間ごとに PT1H.json が作成されます。</td></tr>
+<tr><td>Azure Monitor</td><td>リソースログ（診断設定）</td><td><code>insights-logs-{category}</code></td><td>診断設定でストレージアカウントに送信したリソースログ。1 時間ごとの PT1H.json です。</td></tr>
 <tr><td>Azure Monitor</td><td>アクティビティログ</td><td><code>insights-activity-logs</code></td><td>診断設定でストレージアカウントに送信したアクティビティログ。</td></tr>
-<tr><td>Azure Monitor</td><td>メトリック（診断設定）</td><td><code>insights-metrics-pt1m</code></td><td>診断設定でストレージアカウントに送信したメトリック。</td></tr>
+<tr><td>Azure Monitor</td><td>メトリック（診断設定）（未確認）</td><td><code>insights-metrics-pt1m</code></td><td>診断設定でストレージアカウントに送信したメトリック。</td></tr>
 <tr><td>Azure Monitor</td><td>Log Analytics のエクスポート</td><td><code>am-{table}</code></td><td>Log Analytics ワークスペースのデータのエクスポート。5 分ごとのフォルダーに PT05M.json が作成されます。</td></tr>
-<tr><td>Microsoft Entra ID</td><td>サインインログ・監査ログ</td><td><code>insights-logs-{category}</code></td><td>Microsoft Entra ID の診断設定でストレージアカウントに送信したログ。</td></tr>
-<tr><td>ネットワーク</td><td>仮想ネットワークのフローログ</td><td><code>insights-logs-flowlogflowevent</code></td><td>Network Watcher の仮想ネットワークのフローログ。</td></tr>
-<tr><td>ネットワーク</td><td>NSG フローログ</td><td><code>insights-logs-networksecuritygroupflowevent</code></td><td>Network Watcher の NSG フローログ（廃止が予定されています）。</td></tr>
-<tr><td>Storage</td><td>Storage Analytics（$logs）</td><td><code>$logs</code></td><td>クラシックの Storage Analytics のログ。</td></tr>
-<tr><td>Storage</td><td>変更フィード（ログ）</td><td><code>$blobchangefeed</code></td><td>BLOB の変更フィードのログ（.avro）。</td></tr>
-<tr><td>Storage</td><td>変更フィード（セグメント）</td><td><code>$blobchangefeed</code></td><td>BLOB の変更フィードのセグメントのファイル（meta.json）。</td></tr>
-<tr><td>Storage</td><td>BLOB インベントリ</td><td><code>{container}</code></td><td>BLOB インベントリのデータ（CSV・Parquet）。</td></tr>
-<tr><td>Storage</td><td>BLOB インベントリ（マニフェスト）</td><td><code>{container}</code></td><td>BLOB インベントリのマニフェスト。</td></tr>
-<tr><td>その他</td><td>Event Hubs のキャプチャ</td><td><code>{container}</code></td><td>Event Hubs のキャプチャ（既定の名前の形式）。</td></tr>
-<tr><td>その他</td><td>Azure SQL Database の監査ログ</td><td><code>sqldbauditlogs</code></td><td>Azure SQL Database の監査ログ（.xel）。</td></tr>
+<tr><td>Azure Monitor</td><td>アクティビティログ（従来のログプロファイル）（未確認）</td><td><code>insights-operational-logs</code></td><td>従来のログプロファイルでストレージアカウントにエクスポートしたアクティビティログ。ログプロファイルは 2026 年 9 月に廃止されましたが、出力済みの Blob は残ります。</td></tr>
+<tr><td>Microsoft Entra ID・Defender</td><td>サインインログ・監査ログ（未確認）</td><td><code>insights-logs-{category}</code></td><td>Microsoft Entra ID の診断設定でストレージアカウントに送信したログ。</td></tr>
+<tr><td>Microsoft Entra ID・Defender</td><td>Microsoft Defender XDR のストリーミング API（未確認）</td><td><code>insights-logs-advancedhunting-{table}</code></td><td>Microsoft Defender XDR（Defender for Endpoint など）の高度な検索のイベントを、ストリーミング API でストレージアカウントに送信したもの。イベントの種類ごとにコンテナーが作られます。</td></tr>
+<tr><td>ネットワーク</td><td>仮想ネットワークのフローログ（未確認）</td><td><code>insights-logs-flowlogflowevent</code></td><td>Network Watcher の仮想ネットワークのフローログ。</td></tr>
+<tr><td>ネットワーク</td><td>NSG フローログ（未確認）</td><td><code>insights-logs-networksecuritygroupflowevent</code></td><td>Network Watcher の NSG フローログ（廃止が予定されています）。</td></tr>
+<tr><td>ネットワーク</td><td>Network Watcher のパケットキャプチャ</td><td><code>network-watcher-logs</code></td><td>Network Watcher のパケットキャプチャで、ストレージアカウントに保存した .cap ファイル（仮想マシン）。</td></tr>
+<tr><td>アプリ・データベース</td><td>Azure SQL Database の監査ログ</td><td><code>sqldbauditlogs</code></td><td>Azure SQL Database の監査ログ（.xel）。</td></tr>
+<tr><td>アプリ・データベース</td><td>App Service のログ（Blob に保存）（未確認）</td><td><code>{container}</code></td><td>App Service の「App Service ログ」で、アプリケーションのログ（Blob）・Web サーバーのログ（Storage）を保存したもの。診断設定のログではありません。</td></tr>
+<tr><td>アプリ・データベース</td><td>Application Insights の連続エクスポート（廃止）</td><td><code>{container}</code></td><td>Application Insights の連続エクスポートで出力したテレメトリ。機能は 2024 年 2 月に廃止されましたが、出力済みの Blob は残ります。</td></tr>
+<tr><td>ストレージアカウントの機能</td><td>Storage Analytics（$logs）</td><td><code>$logs</code></td><td>クラシックの Storage Analytics のログ。</td></tr>
+<tr><td>ストレージアカウントの機能</td><td>変更フィード（ログ）</td><td><code>$blobchangefeed</code></td><td>BLOB の変更フィードのログ（.avro）。</td></tr>
+<tr><td>ストレージアカウントの機能</td><td>変更フィード（セグメント）</td><td><code>$blobchangefeed</code></td><td>BLOB の変更フィードのセグメントのファイル（meta.json）。</td></tr>
+<tr><td>ストレージアカウントの機能</td><td>BLOB インベントリ</td><td><code>{container}</code></td><td>BLOB インベントリのデータ（CSV・Parquet）。</td></tr>
+<tr><td>ストレージアカウントの機能</td><td>BLOB インベントリ（マニフェスト）</td><td><code>{container}</code></td><td>BLOB インベントリのマニフェスト。</td></tr>
+<tr><td>コスト・そのほか</td><td>Event Hubs のキャプチャ</td><td><code>{container}</code></td><td>Event Hubs のキャプチャ（既定の名前の形式）。</td></tr>
+<tr><td>コスト・そのほか</td><td>Cost Management のエクスポート</td><td><code>{container}</code></td><td>Cost Management のエクスポートで出力したコストのデータ（CSV・Parquet と manifest.json）。フォルダーは対象の期間（YYYYMMDD-YYYYMMDD）ごとです。</td></tr>
+<tr><td>コスト・そのほか</td><td>仮想マシンのブート診断（カスタムのストレージアカウント）（未確認）</td><td><code>{container}</code></td><td>ブート診断で、カスタムのストレージアカウントに保存したシリアルログとスクリーンショット。マネージドのストレージアカウントの場合は、Blob を取得できません。</td></tr>
 </tbody>
 </table>
 <footer>FinFeT <span data-fill="version">（開発版）</span></footer>
