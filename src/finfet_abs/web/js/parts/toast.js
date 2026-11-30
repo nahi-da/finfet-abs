@@ -1,6 +1,7 @@
 // お知らせ（4.3.5）。操作の結果は左下に 5 秒間、後から確認したいものは上部のバーの「お知らせ」に残します。
 
 import { copyText, h, navButton } from '../dom.js';
+import { uiLog } from '../uilog.js';
 
 const MAX_NOTICES = 50;
 /** @type {{level: string, text: string, url?: string, at: Date, read: boolean}[]} */
@@ -82,6 +83,7 @@ export function toastError(e) {
   if (e && e.status) lines.push(`状態コード: ${e.status}`);
   if (e && e.detail) lines.push(`詳細: ${e.detail}`);
   if (e && e.data && e.data.request_id) lines.push(`要求 ID: ${e.data.request_id}`);
+  uiLog('warn', `エラーを表示しました: ${text}${code ? `（${code}）` : ''}`);
   toast(code ? `${text}（${code}）` : text, { error: true, copy: lines.join('\n') });
 }
 

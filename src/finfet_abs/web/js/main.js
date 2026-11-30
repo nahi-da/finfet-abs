@@ -8,6 +8,7 @@ import { announce, setTitle as setDocTitle } from './parts/attention.js';
 import { openMenu } from './parts/menu.js';
 import { activityPopup, addNotice, lastSeq, markAllRead, notices, setNoticeHandler, toast, toastError, unreadCount } from './parts/toast.js';
 import { dateShort } from './format.js';
+import { setUiLogLevel, startUiLog, uiLog } from './uilog.js';
 
 /** URL → ページ（4.2.2）。[正規表現, ページのモジュール, ナビゲーションの項目, ページ名] */
 const ROUTES = [
@@ -48,6 +49,7 @@ export async function navigate(url, opt = {}) {
   guard = null;
   if (opt.replace) history.replaceState(null, '', url);
   else history.pushState(null, '', url);
+  uiLog('debug', `ページを開きました: ${location.pathname}`);
   await renderCurrent();
   return true;
 }
@@ -348,9 +350,10 @@ async function boot() {
   });
   events.on('auth.changed', (d) => setAuth(d));
   events.on('settings.changed', async (d) => {
-    if ((d.keys || []).some((k) => k.startsWith('ui.'))) {
+    if ((d.keys || []).some((k) => k.startsWith('ui.') || k.startsWith('log.'))) {
       try {
         app.settings = (await api.get('/api/v1/settings')).values;
+        setUiLogLevel(app.settings);
         applyLook(app.settings);
       } catch { /* 次の機会に */ }
     }
@@ -365,6 +368,8 @@ async function boot() {
   }
   for (const w of s.warnings || []) addNotice('warn', w);
   try { app.settings = (await api.get('/api/v1/settings')).values; } catch { app.settings = {}; }
+  setUiLogLevel(app.settings);
+  startUiLog();
   applyLook(app.settings);
   refreshAuth();
   events.start(s.events_last);

@@ -1,6 +1,7 @@
 // ダイアログ（<dialog>。4.3.4）。
 
 import { append, button, clear, h, iconButton } from '../dom.js';
+import { uiLog } from '../uilog.js';
 
 /**
  * ダイアログを開きます。
@@ -35,6 +36,7 @@ export function openDialog(opt) {
         if (!ok) return;
       }
       closed = true;
+      uiLog('debug', `ダイアログを閉じました: ${titleEl.textContent}`);
       el.close();
       el.remove();
       if (opt.onClose) opt.onClose();
@@ -49,6 +51,7 @@ export function openDialog(opt) {
   api.setFoot(opt.foot || []);
   document.body.appendChild(el);
   el.showModal();
+  uiLog('debug', `ダイアログを開きました: ${titleEl.textContent}`);
   return api;
 }
 

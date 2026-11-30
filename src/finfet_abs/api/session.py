@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 import threading
+import time
 from collections import deque
 
 from ..core import winflash
@@ -37,6 +39,35 @@ def register(router, app) -> None:
                 return json_response({"windows": 0, "skipped": True})
             flashed["seq"] = max(flashed["seq"], seq)
         return json_response({"windows": winflash.flash_windows()})
+
+    # 画面のログ（2026-11-30）: 画面の操作（DEBUG）・入力の誤り（INFO）・画面のエラー（ERROR）を、アプリのログに記録します。
+    # カテゴリは ui。1 回に 50 件、1 分に 300 件まで（それを超えた分は捨てます）
+    ui_log = logging.getLogger("finfet_abs.ui")
+    levels = {"debug": logging.DEBUG, "info": logging.INFO, "warn": logging.WARNING, "error": logging.ERROR}
+    budget = {"minute": 0, "count": 0}
+
+    @router.post("/api/v1/client-log")
+    def client_log(req: Request):
+        entries = (req.json() or {}).get("entries") or []
+        minute = int(time.monotonic() // 60)
+        written = 0
+        for e in entries[:50] if isinstance(entries, list) else []:
+            if not isinstance(e, dict):
+                continue
+            if budget["minute"] != minute:
+                budget.update(minute=minute, count=0)
+            if budget["count"] >= 300:
+                break
+            budget["count"] += 1
+            level = levels.get(str(e.get("level")), logging.INFO)
+            page = str(e.get("page") or "")[:200]
+            msg = " ".join(str(e.get("message") or "").split())[:500]  # 改行などの空白は 1 つの空白にします
+            if page:
+                ui_log.log(level, "%s（ページ %s）", msg, page)
+            else:
+                ui_log.log(level, "%s", msg)
+            written += 1
+        return json_response({"written": written})
 
     @router.post("/api/v1/notices/read")
     def notices_read(req: Request):

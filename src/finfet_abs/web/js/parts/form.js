@@ -1,6 +1,7 @@
 // フォーム（4.1.2、4.3.2）。ラベルを左の列、入力欄を右の列に置く2列の格子。
 
 import { append, clear, h } from '../dom.js';
+import { uiLog } from '../uilog.js';
 
 let seq = 0;
 /** 一意の ID を作ります。 */
@@ -52,6 +53,10 @@ export function setError(input, message) {
   if (!el) {
     el = h('div', { class: 'field-error', role: 'alert' });
     wrap.appendChild(el);
+  }
+  if (el.textContent !== message) {
+    const name = input.getAttribute('aria-label') || input.name || '';
+    uiLog('info', `入力の誤りを表示しました: ${name ? `${name}: ` : ''}${message}`);
   }
   el.textContent = message;
 }

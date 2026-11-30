@@ -439,7 +439,9 @@ class JobService:
         if options["path_structure"] == "template" and options["path_template"]:
             from ..core import recent
             recent.add(self.db, "path_template", options["path_template"])
-        log.info("ジョブを作成しました（%s 件、%s）", len(rows), STATUS_LABELS[status])
+        log.info("ジョブを作成しました: %s「%s」（%s 件、%s、取得の方法 %s、パス構造 %s、重なるパス %s か所%s）", job_id, name, len(rows),
+                 STATUS_LABELS[status], options["method"], options["path_structure"], len(groups),
+                 f"・{dup_resolution}" if groups else "")
         self._publish(job_id)
         self.on_change()
         return job_id
