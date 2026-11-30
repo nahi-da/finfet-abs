@@ -282,7 +282,7 @@ export async function render(ctx) {
     const methodR = radios('opt-method', Object.entries(METHOD_LABELS), o.method, () => {});
     const tierSel = select([['Hot', 'Hot'], ['Cool', 'Cool'], ['Cold', 'Cold']], o.target_tier, { 'aria-label': '復元先の層', disabled: !editable });
     const prioSel = select([['Standard', '標準'], ['High', '高']], o.priority, { 'aria-label': '優先度', disabled: !editable });
-    const conflictSel = select(Object.entries(CONFLICT_LABELS), o.conflict, { 'aria-label': '同名のファイル', disabled: !editable });
+    const conflictSel = select(Object.entries(CONFLICT_LABELS), o.conflict, { 'aria-label': '保存先にある同名のファイル', disabled: !editable });
     const nums = {};
     const numIn = (k, label) => { nums[k] = textInput(String(o[k]), { width: 'w-num', inputmode: 'numeric', 'aria-label': label, disabled: !editable }); return nums[k]; };
     if (!editable) methodR.querySelectorAll('input').forEach((x) => { x.disabled = true; });
@@ -292,7 +292,7 @@ export async function render(ctx) {
       ...row('取得の方法', methodR), ...row('復元先の層', h('div', { class: 'line' }, tierSel, h('span', { class: 'labeled' }, h('span', { text: '優先度' }), prioSel))),
       ...row('保存先', h('span', { class: 'mono', text: job.job_folder || o.directory })),
       ...row('パス構造', h('span', { text: STRUCT_LABELS[o.path_structure] + (o.path_structure === 'template' ? `（${o.path_template}）` : '') })),
-      ...row('同名のファイル', conflictSel),
+      ...row('保存先にある同名のファイル', conflictSel),
       ...row('', h('div', { class: 'line' }, checkbox('最終更新日時をファイルに設定する', o.set_mtime, null, { disabled: !editable }), checkbox('MD5 を照合する', o.verify_md5, null, { disabled: !editable }), checkbox('圧縮ファイルを展開する', !!o.extract, null, { disabled: true }))),
       ...row('状態確認の並列数', numIn('check_concurrency', '状態確認の並列数')),
       ...row('リハイドレートの要求の並列数', numIn('rehydrate_concurrency', 'リハイドレートの要求の並列数')),
@@ -340,12 +340,12 @@ export async function render(ctx) {
     const o = job.options;
     const rem = (job.counts.by_status || {}).rehydrating;
     const dirIn = textInput(o.directory, { width: 'w-long', 'aria-label': '保存先' });
-    const conflictSel = select(Object.entries(CONFLICT_LABELS), o.conflict, { 'aria-label': '同名のファイル' });
+    const conflictSel = select(Object.entries(CONFLICT_LABELS), o.conflict, { 'aria-label': '保存先にある同名のファイル' });
     const mode = radios('dl-mode', [['all', 'リハイドレートが完了した Blob から順にダウンロードし、残りは完了しだいダウンロードする'], ['completed_only', 'リハイドレートが完了した Blob のみをダウンロードする']], 'all', () => {});
     const d = openDialog({
       title: 'ダウンロードを開始', width: 720,
       body: formGrid(...row('保存先', h('div', { class: 'line' }, dirIn, button('選択', async () => { const r = await pickFolder({ initial: dirIn.value }); if (r) dirIn.value = r.path; }))),
-        ...row('同名のファイル', conflictSel), ...(rem ? row('リハイドレート中', h('div', null, h('p', { text: `リハイドレート中の Blob が、まだ ${num(rem[0])} 件あります。` }), mode)) : [])),
+        ...row('保存先にある同名のファイル', conflictSel), ...(rem ? row('リハイドレート中', h('div', null, h('p', { text: `リハイドレート中の Blob が、まだ ${num(rem[0])} 件あります。` }), mode)) : [])),
     });
     d.setFoot(h('span.push'), button('キャンセル', () => d.close(true)), button('ダウンロードを開始', async () => {
       try {

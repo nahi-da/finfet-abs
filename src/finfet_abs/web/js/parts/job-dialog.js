@@ -11,6 +11,8 @@ import { VirtualTable } from './table.js';
 import { pathBlocks } from './path-blocks.js';
 
 const TIER_ORDER = ['Archive', 'rehydrating', 'Hot', 'Cool', 'Cold', ''];
+/** このジョブの Blob どうしで保存するパスが重なるときの解決の方法（4.4.8） */
+const DUP_LABELS = { suggest: '提案したパスに変更', number: '重なる Blob に番号を付ける', skip: '重なる Blob の 2 件目以降を取得しない' };
 
 /** 画面の呼び出し元の指定を、API の source にします。 */
 function toSource(opt) {
@@ -45,6 +47,7 @@ export async function openCreateJobDialog(opt) {
     let result = null;
     let dupChoice = null; // 'suggest' / 'number' / 'skip'
     let lastCheck = null;
+    let checking = false; // 保存するパスを確認している間（確認の結果が出るまで追加できません）
 
     // ---------------------------------------------------------------- 対象
     const tiers = Object.entries(pv.tiers).sort((a, b) => TIER_ORDER.indexOf(a[0]) - TIER_ORDER.indexOf(b[0]));
@@ -64,7 +67,7 @@ export async function openCreateJobDialog(opt) {
     });
     const folderChk = checkbox('ジョブのフォルダーを作成する', init.job_folder, () => recheck());
     const structSel = select([['preserve', '階層を保つ'], ['flatten', '階層を名前にする'], ['name_only', 'ファイル名のみ'], ['template', '指定する']], init.path_structure, { 'aria-label': 'パス構造', onchange: () => { update(); recheck(); } });
-    const conflictSel = select([['number', '番号を付ける'], ['skip', 'スキップ'], ['overwrite', '上書き']], init.conflict, { 'aria-label': '同名のファイル' });
+    const conflictSel = select([['number', '番号を付ける'], ['skip', 'スキップ'], ['overwrite', '上書き']], init.conflict, { 'aria-label': '保存先にある同名のファイル', title: '保存先のフォルダーに、同じ名前のファイルがすでにある場合の扱いです。このジョブの Blob どうしで保存するパスが重なる場合は、別に解決します' });
     const tmplIn = textInput(init.path_template, { width: 'w-full', mono: true, 'aria-label': '保存するパス', list: 'job-tmpl-list', oninput: () => recheck() });
     const tmplList = h('datalist', { id: 'job-tmpl-list' });
     const examples = h('div', { class: 'field-note mono' });
@@ -77,7 +80,7 @@ export async function openCreateJobDialog(opt) {
     const fetchRows = row('取得の方法', methodR);
     const tierRows = row('復元先の層', h('div', { class: 'line' }, tierSel, h('span', { class: 'labeled' }, h('span', { text: '優先度' }), prioSel)));
     const dirRows = row('保存先', h('div', null, h('div', { class: 'line grow-first' }, dirIn, dirBtn),
-      h('div', { class: 'line' }, folderChk, h('span', { class: 'labeled' }, h('span', { text: 'パス構造' }), structSel), h('span', { class: 'labeled' }, h('span', { text: '同名のファイル' }), conflictSel))));
+      h('div', { class: 'line' }, folderChk, h('span', { class: 'labeled' }, h('span', { text: 'パス構造' }), structSel), h('span', { class: 'labeled' }, h('span', { text: '保存先にある同名のファイル' }), conflictSel))));
     const blocks = pathBlocks({ input: tmplIn, variables: pv.variable_info || {}, urlMode: pv.url_mode });
     const tmplRows = row('保存するパス', h('div', { class: 'tmpl-field' }, blocks, tmplIn, tmplList, examples));
     const checkRows = row('', h('div', null, dupLine, existLine, h('div', { class: 'line' }, mtimeChk, md5Chk), h('div', { class: 'line' }, extractChk)));
@@ -95,6 +98,8 @@ export async function openCreateJobDialog(opt) {
     const startChk = checkbox('追加したらすぐに開始する', s['queue.start_immediately']);
     const err = h('div', { class: 'field-error', role: 'alert', hidden: true });
     const addBtn = button(opt.submitText || 'キューに追加', () => submit(), { primary: true });
+    // 追加できない理由（問題が残っている間はボタンを押せなくし、理由をボタンの横に示します）
+    const blockedNote = h('span', { class: 'foot-reason', role: 'status', hidden: true });
 
     const d = openDialog({
       title: opt.title || 'ジョブを作成',
@@ -102,7 +107,7 @@ export async function openCreateJobDialog(opt) {
       body: [formGrid(...row('対象', target), ...row('ジョブ名', nameIn), ...fetchRows, ...tierRows, ...dirRows, ...tmplRows, ...checkRows, ...sasRows), rehydSec, err],
       onClose: () => resolve(result),
     });
-    d.setFoot(startChk, h('span.push'), button('キャンセル', () => d.close(true)), addBtn);
+    d.setFoot(startChk, h('span.push'), blockedNote, button('キャンセル', () => d.close(true)), addBtn);
 
     const options = () => ({
       method: radioValue(methodR), target_tier: tierSel.value, priority: prioSel.value, directory: dirIn.value.trim(),
@@ -123,22 +128,58 @@ export async function openCreateJobDialog(opt) {
       const tier = tierSel.value;
       noteText.textContent = `リハイドレートは取り消せません。料金は要求した時点で発生します。復元した Blob には ${tier} 層の料金がかかり、Archive 層には自動で戻りません。`
         + (prioSel.value === 'High' ? '優先度「高」は料金が高くなります。' : '優先度「標準」では、完了まで最大で 15 時間程度かかります。') + earlyText;
-      addBtn.disabled = needsRehydrate() && !checkInput(confirmChk).checked;
+      refreshAdd();
+    }
+
+    /** 追加できない理由（なければ null）。 */
+    function blockedReason() {
+      if (!dirIn.value.trim()) return '保存先を指定してください。';
+      if (checking || !lastCheck) return '保存するパスを確認しています…';
+      if (lastCheck.failed) return '保存するパスを確認できませんでした。入力を変えると、もう一度確認します。';
+      if (!lastCheck.ok) return '保存するパスの誤りを直してください。';
+      if (lastCheck.duplicates && !dupChoice) return '保存するパスが重なる Blob の扱いを選んでください。';
+      if (needsRehydrate() && !checkInput(confirmChk).checked) return 'リハイドレートの内容を確認してください。';
+      return null;
+    }
+
+    function refreshAdd() {
+      const why = blockedReason();
+      addBtn.disabled = !!why;
+      addBtn.title = why || '';
+      blockedNote.hidden = !why;
+      blockedNote.textContent = why || '';
     }
     tierSel.addEventListener('change', update);
 
     // ---------------------------------------------------------------- 保存するパスの検査（3.3.15）
-    const recheck = debounce(async () => {
-      // 番号を付ける・取得しないの選択は、入力を変えたら選び直します（提案に変えた後は、重複が出なければそのまま）
-      if (dupChoice !== 'suggest') dupChoice = null;
+    // 「番号を付ける」「2 件目以降を取得しない」の選択は、入力を変えても残します（重なりがあれば、その選択で解決します）。
+    // 「提案したパスに変更」は、変えた後のパスで重なりが出れば、選び直してもらいます
+    const recheckLater = debounce(() => runCheck(), 300);
+    function recheck() {
+      checking = true;
+      refreshAdd();
+      recheckLater();
+    }
+    let checkSeq = 0;
+    async function runCheck() {
+      const seq = ++checkSeq;
       let r;
       try {
         r = await api.post('/api/v1/jobs/path-check', { source, options: options() });
       } catch (e) {
-        setError(dirIn, e.data && e.data.field === 'directory' ? e.message : null);
+        if (seq !== checkSeq) return;
+        checking = false;
+        const dirErr = !!(e.data && e.data.field === 'directory');
+        lastCheck = { ok: dirErr, issues: [], examples: [], duplicates: null, failed: !dirErr };
+        setError(dirIn, dirErr ? e.message : null);
+        if (!dirErr) { err.hidden = false; err.textContent = e.message; }
+        refreshAdd();
         return;
       }
+      if (seq !== checkSeq) return; // 後から始めた確認の結果を使います
+      checking = false;
       lastCheck = r;
+      if (err.textContent && !err.hidden) err.hidden = true;
       if (dupChoice === 'suggest' && r.duplicates) dupChoice = null;
       setError(tmplIn, null);
       clear(examples);
@@ -149,23 +190,30 @@ export async function openCreateJobDialog(opt) {
       }
       drawDup();
       existLine.hidden = !r.existing;
-      existLine.textContent = r.existing ? `保存先に同じ名前のファイルが ${num(r.existing)} 件あります（同名のファイル: ${conflictSel.selectedOptions[0].text}）` : '';
-    }, 300);
+      existLine.textContent = r.existing ? `保存先に同じ名前のファイルが ${num(r.existing)} 件あります（保存先にある同名のファイル: ${conflictSel.selectedOptions[0].text}）` : '';
+      refreshAdd();
+    }
     conflictSel.addEventListener('change', () => recheck());
 
     function drawDup() {
       clear(dupLine);
       const dup = lastCheck && lastCheck.duplicates;
-      dupLine.hidden = !dup && !dupChoice;
-      if (!dup && !dupChoice) return;
-      if (dupChoice) {
+      const shown = dup || dupChoice === 'suggest';
+      dupLine.hidden = !shown;
+      if (!shown) return;
+      if (!dup) {
         dupLine.className = 'line';
-        dupLine.append(h('span', { text: `重複は解決しました（${{ suggest: '提案したパスに変更', number: '番号を付ける', skip: '2 件目以降を取得しない' }[dupChoice]}）` }));
+        dupLine.append(h('span', { text: '重複は解決しました（提案したパスに変更）' }));
+        return;
+      }
+      const head = `このジョブの Blob どうしで、保存するパスが重複する Blob が ${num(dup.blobs)} 件（${num(dup.places)} か所）あります`;
+      if (dupChoice && dupChoice !== 'suggest') {
+        dupLine.className = 'line';
+        dupLine.append(h('span', { text: `${head}。重複は解決しました（${DUP_LABELS[dupChoice]}）` }), linkButton('変更', () => openDup()));
         return;
       }
       dupLine.className = 'line status-warn';
-      dupLine.append(h('span', { text: `保存するパスが重複する Blob が ${num(dup.blobs)} 件（${num(dup.places)} か所）あります` }),
-        linkButton('確認', () => openDup()));
+      dupLine.append(h('span', { text: `${head}。扱いを選んでください` }), linkButton('確認して選ぶ', () => openDup()));
     }
 
     async function openDup() {
@@ -182,9 +230,12 @@ export async function openCreateJobDialog(opt) {
         dupChoice = choice.action;
       }
       drawDup();
+      refreshAdd();
     }
 
     async function recheckNow() {
+      checkSeq++;
+      checking = false;
       lastCheck = await api.post('/api/v1/jobs/path-check', { source, options: options() });
     }
 
@@ -192,12 +243,7 @@ export async function openCreateJobDialog(opt) {
     async function submit() {
       err.hidden = true;
       setError(dirIn, null);
-      if (!dirIn.value.trim()) { setError(dirIn, '保存先を指定してください。'); dirIn.focus(); return; }
-      if (lastCheck && lastCheck.duplicates && !dupChoice) {
-        dupLine.scrollIntoView({ block: 'center' });
-        dupLine.querySelector('button')?.focus();
-        return;
-      }
+      if (blockedReason()) { refreshAdd(); return; } // ボタンは押せない状態です（念のため）
       const body = {
         source, options: options(), name: nameIn.value.trim(), start: checkInput(startChk).checked,
         dup_resolution: dupChoice === 'suggest' ? null : dupChoice, confirm_rehydrate: checkInput(confirmChk).checked,
@@ -210,7 +256,10 @@ export async function openCreateJobDialog(opt) {
         toast(opt.doneText || 'ジョブをキューに追加しました。', { href: `/jobs/${id}`, linkText: 'ジョブを開く' });
       } catch (e) {
         addBtn.disabled = false;
-        if (e.code === 'PATH_DUPLICATE') { await recheckNow(); drawDup(); dupLine.scrollIntoView({ block: 'center' }); return; }
+        if (e.code === 'PATH_DUPLICATE') {
+          await recheckNow(); drawDup(); refreshAdd(); dupLine.scrollIntoView({ block: 'center' });
+          err.hidden = false; err.textContent = e.message; return;
+        }
         if (e.code === 'PATH_INVALID') { setError(tmplIn, e.message); tmplIn.focus(); return; }
         if (e.data && e.data.field === 'directory') { setError(dirIn, e.message); dirIn.focus(); return; }
         err.hidden = false;
@@ -258,7 +307,7 @@ export function openDuplicateDialog({ source, options, check }) {
     });
     const opts = [];
     if (check.suggestion) opts.push(['suggest', '提案したパスに変更']);
-    opts.push(['number', '番号を付ける'], ['skip', '2 件目以降を取得しない']);
+    opts.push(['number', DUP_LABELS.number], ['skip', DUP_LABELS.skip]);
     const choice = radios('dup-choice', opts, opts[0][0], () => {});
     const notes = h('div', { class: 'kv' },
       check.suggestion ? [h('span', { class: 'muted', text: '提案' }), h('span', { class: 'mono', text: `${check.suggestion}   例: ${(check.suggestion_examples || []).join('、')}` })] : null,
@@ -267,7 +316,9 @@ export function openDuplicateDialog({ source, options, check }) {
     const d = openDialog({
       title: '保存するパスの重複',
       width: 960,
-      body: [h('p', { text: `${num(dup.blobs)} 件の Blob が、${num(dup.places)} か所の同じパスに保存されます。` }), table.el,
+      body: [h('p', { text: `このジョブの ${num(dup.blobs)} 件の Blob が、${num(dup.places)} か所の同じパスに保存されます。解決の方法を選ぶまで、ジョブを作成できません。` }),
+        h('p', { class: 'muted', text: '「保存先にある同名のファイル」の設定は、保存先にすでにあるファイルとの重なりの扱いです。このジョブの Blob どうしの重なりには使われないため、ここで選びます。' }),
+        table.el,
         h('h3', { text: '解決の方法' }), choice, notes],
       onClose: () => { table.destroy(); resolve(result); },
     });
