@@ -29,6 +29,12 @@
 </ul>
 <h2>秘密情報</h2>
 <p>アクセスキー・SAS・接続文字列は、Windows の DPAPI で暗号化して保存します。暗号化したユーザー・PC でのみ復号できます。</p>
+<h2>通信先</h2>
+<p>本ツールが通信するのは、次の宛先だけです。</p>
+<ul>
+<li>Azure（<code>*.blob.core.windows.net</code>、<code>login.microsoftonline.com</code>、<code>management.azure.com</code>）と、接続先の追加で指定したストレージ</li>
+<li>更新の確認（<code>api.github.com</code>。起動時と、設定ページの [更新を確認] を押したとき。送るのは版の問い合わせだけです。設定の「更新の確認」で、起動時の確認を止められます）</li>
+</ul>
 <h2>PC を返却する場合</h2>
 <p>本ツールを終了し、<code>%LOCALAPPDATA%\finfet-abs\</code>（ポータブルモードでは <code>data\</code>）を削除します。</p>
 <footer>FinFeT <span data-fill="version">（開発版）</span></footer>

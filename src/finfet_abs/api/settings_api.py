@@ -28,6 +28,17 @@ def _schema() -> list[dict]:
 
 
 def register(router, app) -> None:
+    # ------------------------------------------------------------ 更新の確認（2026-12-01）
+
+    @router.get("/api/v1/update")
+    def update_status(req: Request):
+        return json_response(app.services["update"].status())
+
+    @router.post("/api/v1/update/check")
+    def update_check(req: Request):
+        tid = app.services["tasks"].submit(lambda: app.services["update"].check(manual=True), "update-check")
+        return json_response({"task_id": tid}, 202)
+
     @router.get("/api/v1/settings")
     def get_settings(req: Request):
         return json_response({"values": app.settings.public(), "schema": _schema(),

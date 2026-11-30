@@ -124,6 +124,8 @@ SCHEMA: list[Field] = [
     _b("exit.when_closed", True),
     # v1.7.4 から秒で指定します（依頼者の意見: 5 秒くらいで終了してほしい）。以前の exit.wait_minutes は load で移します
     _i("exit.wait_seconds", 5, 5, 86400),
+    # 更新の確認（2026-12-01）: 起動時に、GitHub で新しい版が公開されていないかを確認します
+    _b("update.check_on_startup", True),
     # 負荷（3.4.5）
     _i("transfer.max_connections", 8, 1, 32),
     _i("transfer.check_concurrency", 4, 1, 16),

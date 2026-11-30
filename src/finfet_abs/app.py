@@ -172,6 +172,8 @@ def run(args) -> int:
     if app.settings.get("log.console"):
         console.info("ログ（設定の「データとログ」で、表示の有無とレベルを変更できます）:")
     logs.set_console(app.settings.get("log.console"), app.settings.get("log.console_level"))
+    # 更新の確認（2026-12-01）: 結果をコンソールのログにも出すため、ここで始めます
+    app.services["update_on_startup"]()
 
     def on_console_event(event: int) -> None:
         app.request_shutdown()

@@ -727,3 +727,7 @@ a.popup-body:hover .popup-open { text-decoration: underline; }
 .store-box .store-used .line { margin-top: 0; flex-wrap: wrap; }
 .liststore .simple-table td.num { text-align: right; }
 .liststore .line { display: flex; gap: var(--sp-2); align-items: center; margin-top: var(--sp-2); }
+
+/* 更新の確認（2026-12-01） */
+.update-box { display: flex; flex-direction: column; gap: 6px; }
+.update-box .update-new { padding: 8px 10px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 4px; }

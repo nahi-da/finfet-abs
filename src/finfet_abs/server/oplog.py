@@ -32,6 +32,7 @@ _OPS: list[tuple[str, re.Pattern, str]] = [(m, re.compile(p), n) for m, p, n in 
     ("PUT", r"/api/v1/settings", "設定の保存"),
     ("POST", r"/api/v1/settings/reset", "設定を既定に戻す"),
     ("POST", r"/api/v1/settings/proxy/test", "プロキシの接続テスト"),
+    ("POST", r"/api/v1/update/check", "更新の確認"),
     ("POST", r"/api/v1/targets/add", "接続先の追加"),
     ("POST", r"/api/v1/targets/test", "接続先の接続テスト"),
     ("POST", r"/api/v1/credentials/delete", "認証情報の削除"),

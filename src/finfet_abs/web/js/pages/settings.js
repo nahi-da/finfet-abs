@@ -9,6 +9,7 @@ import { hint } from '../parts/hint.js';
 import { checkbox, focusFirstError, formGrid, row, select, setError, showRow, textInput } from '../parts/form.js';
 import { toast, toastError } from '../parts/toast.js';
 import { chime, SOUND_TYPES } from '../parts/attention.js';
+import { runTask } from '../task.js';
 
 const TZ = [['local', 'ローカル時刻'], ['utc', 'UTC']];
 
@@ -70,6 +71,7 @@ const HELP = {
   'ui.taskbar_flash': '本ツールの画面がアクティブでないときに、ジョブの完了・一部失敗・エラーなどで、本ツールの画面のブラウザのウィンドウのタスクバーのアイコンを点滅させます（そのウィンドウを前面にすると止まります）。ブラウザのウィンドウで、本ツールのタブを表示している場合に点滅します。前面のウィンドウは Windows が点滅させないため、本ツールの画面がアクティブな場合は点滅しません。タブのタイトルにも「●」を付けます。',
   'ui.blob_name_display': '検索結果などでの、Blob 名の表示方法の既定値です。',
   'exit.when_closed': '本ツールの画面をすべて閉じた場合に、本ツールを終了します。',
+  'update.check_on_startup': '起動時に、GitHub（api.github.com）に問い合わせて、新しい版が公開されていないかを確認します。新しい版がある場合は、お知らせとポップアップで知らせます。GitHub に接続できない場合（インターネットに接続できない環境や、組織のネットワークの制限など）は、何も表示しません。送るのは版の問い合わせだけで、検索の条件・接続先・設定などは送りません。オフにすると、起動時に GitHub へ接続しません（[更新を確認] を押したときだけ確認します）。',
   'exit.wait_seconds': '画面をすべて閉じてから、本ツールが終了するまでの時間です（5 秒以上）。ページの再読み込みなどで、画面が一時的に閉じても終了しないよう、数秒の余裕を持たせています。',
   'log.level': 'ファイル（データ保存先の logs フォルダーの app-日付.log）に出力するログの詳細度です。INFO では、画面の操作（ジョブの作成・設定の保存など）と、受け付けなかった要求の理由を記録します。DEBUG では、さらに、押したボタン・開いたダイアログ・ページの移動などの画面の操作も記録します。問題を調査する場合は DEBUG にしてください。コンソールに表示するログは、「コンソールのログのレベル」で決まります。',
   'log.max_files': 'ログファイルを保持する日数です。古いものから削除します。',
@@ -211,6 +213,8 @@ function sections() {
         ['exit.when_closed', '自動の終了', 'check', { text: '本ツールの画面（ブラウザのタブ）をすべて閉じた場合に、本ツールを終了する（実行中のジョブ・検索がある場合は、完了後に終了します）' }],
         ['exit.wait_seconds', '終了までの時間', 'num', { unit: '秒（画面をすべて閉じてから）' }],
         ['__other_browser', '別のブラウザで開く', 'other_browser'],
+        ['update.check_on_startup', '更新の確認', 'check', { text: '起動時に、新しい版が公開されていないかを GitHub で確認する' }],
+        ['__update', '新しい版', 'update'],
       ],
     },
     {
@@ -370,7 +374,7 @@ export async function render(ctx) {
         const btn = button('接続を確認', async () => {
           out.textContent = '確認しています…';
           try {
-            const r = await api.post('/api/v1/settings/proxy/test', {});
+            const r = await runTask('POST', '/api/v1/settings/proxy/test', {});
             out.textContent = r.results.map((x) => `${x.ok ? 'OK' : 'NG'}  ${x.target}  ${x.via}${x.message ? `  ${x.message}` : ''}`).join('\n');
           } catch (e) {
             out.textContent = e.message;
@@ -425,6 +429,34 @@ export async function render(ctx) {
         // 別のブラウザで開く（v1.7.2）: 起動コード付きの URL（1 回だけ・60 秒間有効）を表示します
         return row(label, [button('URL を表示', () => import('../parts/other-browser.js').then((m) => m.openOtherBrowserDialog())),
           h('div', { class: 'muted', text: 'この画面を、既定のブラウザ以外のブラウザで開くための URL を表示します。' })]);
+      case 'update': {
+        // 更新の確認（2026-12-01）: いまの版・最新の版と [更新を確認]。お知らせの [開く] は、ここ（#update）を開きます
+        const box = h('div', { class: 'update-box', id: 'update' });
+        const draw = (st, checking) => {
+          clear(box);
+          box.append(h('div', { text: `いまの版: v${st.current}` }));
+          if (checking) box.append(h('div', { class: 'muted', text: 'GitHub に問い合わせています…' }));
+          else if (!st.checked_at) box.append(h('div', { class: 'muted', text: 'まだ確認していません。' }));
+          else {
+            if (st.newer) {
+              box.append(h('div', { class: 'update-new' },
+                h('strong', { text: `新しい版 ${st.latest} が公開されています${st.published_at ? `（${dateShort(st.published_at)}）` : ''}。` }), ' ',
+                h('a', { href: st.release_url, target: '_blank', rel: 'noopener', text: 'Release ページを開く' }), '　',
+                h('a', { href: '/docs/setup.html#update', target: '_blank', rel: 'noopener', text: '更新の手順' })));
+            } else if (st.latest) {
+              box.append(h('div', { text: `最新の版を使っています（公開されている最新の版: ${st.latest}）。` }));
+            }
+            if (!st.ok) box.append(h('div', { class: 'danger', text: st.message }));
+            box.append(h('div', { class: 'muted', text: `確認した日時: ${dateShort(st.checked_at)}` }));
+          }
+          box.append(h('div', { class: 'line' }, button('更新を確認', async () => {
+            draw(st, true);
+            try { draw(await runTask('POST', '/api/v1/update/check', {}), false); } catch (e) { toastError(e); draw(st, false); }
+          }, { disabled: checking, title: 'GitHub に問い合わせて、新しい版が公開されていないかを確認します' })));
+        };
+        api.get('/api/v1/update').then((st) => draw(st, false)).catch((e) => box.append(h('div', { class: 'danger', text: e.message })));
+        return row(label, [box]);
+      }
       case 'docs':
         return row(label, [button('ドキュメントを開く', () => window.open('/docs/index.html', '_blank', 'noopener')),
           h('div', { class: 'muted', text: '本ツールの使い方やトラブルシューティングのドキュメントを、新しいタブで開きます。' })]);

@@ -51,6 +51,8 @@ def make_app(tmp: Path, *, demo: bool = False) -> App:
     app = App(loc, demo=demo)
     app.start()
     app.security.port = 50000
+    # テストでは、起動時に GitHub へ更新の確認をしません
+    app.settings.update({"update.check_on_startup": False})
     return app
 
 
