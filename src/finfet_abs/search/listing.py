@@ -215,24 +215,83 @@ class SharedListing:
 
 
 class ListingView:
-    """1 つの接続先の、保持した一覧の使い方（list_target の cache に渡します）。使った一覧の取得の時刻を記録します。"""
+    """1 つの接続先の、保持した一覧の使い方（list_target の cache に渡します）。使った一覧の取得の時刻を記録します。
 
-    def __init__(self, shared: SharedListing, extra: tuple) -> None:
+    一覧の保存（2026-11-30）: store があれば、保存した一覧（liststore）も使い、期間が終わった範囲を保存します。
+    mode は設定 listing.store（save: 保存して使う・ask: 保存できる範囲を数えて、利用者に確かめる・off: 使わない）。
+    保存した一覧を初めて使う前に、verify（いまの認証で一覧を取得できるかを確かめる、1 回の要求）を呼びます。
+    """
+
+    def __init__(self, shared: SharedListing, extra: tuple, *, store=None, cutter=None, mode: str = "off",
+                 use_store: bool = True, verify: Callable[[], None] | None = None, now: Callable[[], object] | None = None,
+                 max_bytes: int | None = None, max_pending: int = 1_000_000) -> None:
         self.shared = shared
         self.extra = extra
         self.reused_at: float | None = None
         self._lock = threading.Lock()
+        self.store, self.cutter, self.mode = store, cutter, mode
+        self.use_store = use_store
+        self.verify = verify
+        self.now = now
+        self.max_bytes = max_bytes
+        self.max_pending = max_pending
+        self.verified = False
+        self.stored_at: float | None = None  # 使った保存の、最も古い取得の時刻
+        self.stored_ranges = 0  # 保存した一覧を使った範囲の数
+        self.saved = 0  # 保存した件数
+        self.savable = 0  # 保存できる件数（mode が ask のとき）
+        self.pending: list[tuple] = []  # 保存できる範囲（key, prefix, items, 取得の時刻）。mode が ask のとき
 
     def lookup(self, key: tuple, prefix: str) -> list[BlobInfo] | None:
         hit = self.shared.lookup(key + self.extra, prefix)
-        if hit is None:
+        if hit is not None:
+            with self._lock:
+                self.reused_at = hit[1] if self.reused_at is None else min(self.reused_at, hit[1])
+            return hit[0]
+        if self.store is None or not self.use_store or self.mode != "save":
+            return None
+        if self.store.find(key + self.extra, prefix) is None:
             return None
         with self._lock:
-            self.reused_at = hit[1] if self.reused_at is None else min(self.reused_at, hit[1])
-        return hit[0]
+            if not self.verified and self.verify is not None:
+                self.verify()  # 認証の誤りなどは、そのまま検索のエラーにします
+            self.verified = True
+        got = self.store.lookup(key + self.extra, prefix)
+        if got is None:
+            return None
+        with self._lock:
+            self.stored_at = got[1] if self.stored_at is None else min(self.stored_at, got[1])
+            self.stored_ranges += 1
+        return got[0]
 
     def put(self, key: tuple, prefix: str, items: list[BlobInfo], upper: str | None = None) -> None:
         self.shared.put(key + self.extra, prefix, items, upper)
+        if upper is not None or self.store is None or self.cutter is None or self.mode == "off" or not items:
+            return
+        now = self.now()
+        ranges = self.cutter.plan(prefix, items, now)
+        if not ranges:
+            return
+        ordered = sorted_items(items)
+        ts = now.timestamp()
+        for r in ranges:
+            sub = ordered if r == prefix else prefix_range(ordered, r)
+            if not sub:
+                continue
+            if self.mode == "save":
+                try:
+                    self.store.save(key + self.extra, r, sub, ts, self.max_bytes)
+                except Exception:  # noqa: BLE001
+                    log.exception("一覧を保存できませんでした")
+                    return
+                with self._lock:
+                    self.saved += len(sub)
+            else:
+                with self._lock:
+                    if self.savable + len(sub) > self.max_pending:
+                        return
+                    self.savable += len(sub)
+                    self.pending.append((key + self.extra, r, sub, ts))
 
 
 @dataclass
@@ -322,6 +381,7 @@ def list_target(backend: StorageBackend, target: ContainerRef, prefixes: list[st
     if cached is not None:
         emit(cached)
         return
+    done_prefixes: list[str] = []
     if cache:
         # prefix ごとにすべて保持していれば、要求なしで終わります（一覧の保持。v1.6.0）
         held = [cache.lookup(key, p) for p in prefixes]
@@ -329,13 +389,31 @@ def list_target(backend: StorageBackend, target: ContainerRef, prefixes: list[st
             for h in held:
                 emit(h)
             return
+        # 一部だけ保持・保存していれば、その範囲は使い、残りの prefix だけを取得します（2026-11-30。一覧の保存）
+        if any(h is not None for h in held):
+            for p, h in zip(prefixes, held):
+                if h is not None:
+                    emit(h)
+                    done_prefixes.append(p)
+            prefixes = [p for p, h in zip(prefixes, held) if h is None]
+            if len(prefixes) == 1:
+                fetch_all(prefixes[0])
+                return
+            common = os.path.commonprefix(prefixes)
+
+    def fresh(items: list[BlobInfo]) -> list[BlobInfo]:
+        """まだ渡していない範囲の Blob（使った範囲の Blob を、2 回渡さないため）。"""
+        if not done_prefixes:
+            return items
+        return [b for b in items if not any(b.name.startswith(p) for p in done_prefixes)]
+
     # まず共通の prefix で、決めたページ数だけ取得します
     trial: list[BlobInfo] = []
     token = None
     for _ in range(max(1, trial_pages)):
         page = fetch_page(common, token)
         trial.extend(page.items)
-        emit(page.items)
+        emit(fresh(page.items))
         token = page.continuation
         if not token:
             break

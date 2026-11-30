@@ -22,6 +22,8 @@ _OPS: list[tuple[str, re.Pattern, str]] = [(m, re.compile(p), n) for m, p, n in 
     ("POST", r"/api/v1/jobs/([^/]+)/items/(\d+)/actions/([\w-]+)", "Blob の操作（{3}。ジョブ {1}・Blob {2}）"),
     ("POST", r"/api/v1/searches", "検索の開始"),
     ("POST", r"/api/v1/searches/([^/]+)/cancel", "検索の中止（検索 {1}）"),
+    ("POST", r"/api/v1/searches/([^/]+)/listing-store", "一覧を保存するかの選択（検索 {1}）"),
+    ("POST", r"/api/v1/listing/store/clear", "保存した一覧の削除"),
     ("POST", r"/api/v1/searches/([^/]+)/targets/(\d+)/(retry|skip)", "検索の接続先の操作（{3}。検索 {1}・接続先 {2}）"),
     ("POST", r"/api/v1/pattern/infer", "パスパターンの自動生成の開始"),
     ("POST", r"/api/v1/pattern/infer/([^/]+)/cancel", "パスパターンの自動生成の中止"),

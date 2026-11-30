@@ -85,11 +85,13 @@ class SearchRun:
         self.started = time.monotonic()
         self.thread: threading.Thread | None = None
         self.history_id: str | None = None
+        self.refresh = False  # [最新の情報で検索し直す]: 保存した一覧を使いません（2026-11-30）
+        self.pending: list[tuple] = []  # 保存できる範囲（設定 listing.store が ask のとき）
 
 
 class SearchService:
     def __init__(self, *, db, events, settings, backend: Callable[[], object], history=None, clock: Clock = SYSTEM_CLOCK,
-                 local_zone=None, connection: Callable[[], object] | None = None) -> None:
+                 local_zone=None, connection: Callable[[], object] | None = None, store=None) -> None:
         self.db = db
         self.events = events
         self.settings = settings
@@ -99,6 +101,10 @@ class SearchService:
         self.local_zone = local_zone or dtv.LocalZone()
         #: 一覧の保持（v1.6.0。検索とパスパターンの自動生成で共有します）
         self.listing = SharedListing()
+        #: 一覧の保存（2026-11-30。liststore.ListStore。None なら保存しません）
+        self.store = store
+        #: 保存できる範囲（設定 listing.store が ask のとき。検索の ID → 範囲の一覧。最後の数件だけ残します）
+        self._pending: dict[str, list[tuple]] = {}
         self.connection = connection
         self._sem = threading.Semaphore(MAX_CONCURRENT)
         self._runs: dict[str, SearchRun] = {}
@@ -144,6 +150,7 @@ class SearchService:
         sid = str(uuid.uuid4())
         now = to_iso(self.clock.now())
         run = SearchRun(sid, cond)
+        run.refresh = refresh
         if refresh:
             for t in cond["targets"]:
                 head = (t["storage_account"], t.get("endpoint_suffix") or "core.windows.net")
@@ -235,7 +242,7 @@ class SearchService:
             "targets": [{"no": t["no"], "status": t["status"], "label": TARGET_LABELS.get(t["status"], ""),
                          "listed": t["listed"], "matched": t["matched"], "requests": t["requests"],
                          "storage_account": t["storage_account"], "container": t["container"], "error": t["error"],
-                         "reused_at": t.get("reused_at")}
+                         "reused_at": t.get("reused_at"), "stored_at": t.get("stored_at")}
                         for t in sorted(targets, key=lambda x: x["no"])]})
 
     def _auth(self, t: dict) -> AuthRef:
@@ -397,7 +404,7 @@ class SearchService:
 
         status, error = "completed", None
         listing = self.shared_listing()
-        view = ListingView(listing, self.listing_extra(t, hns)) if listing.enabled else self._cache(run)
+        view = self._view(run, t, hns, pattern, fixed, backend, target, stats) if listing.enabled else self._cache(run)
         try:
             list_target(backend, target, compiled.prefixes, on_items=on_items, cancel=run.cancel,
                         trial_pages=int(cond.get("options", {}).get("merge_trial_pages") or
@@ -420,6 +427,8 @@ class SearchService:
             run.targets[no]["requests"] = stats.requests
             if isinstance(view, ListingView) and view.reused_at is not None:
                 run.targets[no]["reused_at"] = to_iso(datetime.fromtimestamp(view.reused_at, timezone.utc))
+            if isinstance(view, ListingView):
+                self._record_view(run, no, view, status)
         self._set_target(run, no, status=status, error=error)
         log.info("一覧を取得しました: %s/%s（取得 %s 件・一致 %s 件・要求 %s 回）", account.account, container, stats.listed,
                  run.targets[no]["matched"], stats.requests)
@@ -506,6 +515,73 @@ class SearchService:
         except Exception:  # noqa: BLE001
             return False
 
+    # ------------------------------------------------------------ 一覧の保存（2026-11-30）
+
+    def store_mode(self) -> str:
+        if self.store is None:
+            return "off"
+        return str(self.settings.get("listing.store") or "ask")
+
+    def _view(self, run: SearchRun, t: dict, hns: bool, pattern: str, fixed: dict, backend, target: ContainerRef,
+              stats: ListStats) -> ListingView:
+        """接続先の、保持・保存した一覧の使い方。"""
+        from contextlib import nullcontext
+
+        from .liststore import Cutter
+        mode = self.store_mode()
+        cutter = None
+        if mode != "off":
+            cond = run.cond
+            cutter = Cutter.build(pattern, cond.get("variables") or {}, ignore_case=cond.get("ignore_case", False),
+                                  input_timezone=cond.get("input_timezone", "local"), ctx=self.ctx(), fixed=fixed,
+                                  margin_hours=float(self.settings.get("listing.store_margin_hours")))
+
+        def verify() -> None:
+            with (self.connection() if self.connection else nullcontext()):
+                backend.list_blobs_page(target, "", None, 1, False)
+            stats.add(1, 0)
+        return ListingView(self.listing, self.listing_extra(t, hns), store=self.store, cutter=cutter, mode=mode,
+                           use_store=not run.refresh, verify=verify, now=self.clock.now,
+                           max_bytes=int(self.settings.get("listing.store_max_mb")) * 1024 * 1024,
+                           max_pending=int(self.settings.get("listing.max_items")))
+
+    def _record_view(self, run: SearchRun, no: int, view: ListingView, status: str) -> None:
+        """接続先の、保存した一覧の使い方を記録します（検索結果の画面に表示します）。run.lock の中で呼びます。"""
+        info = {}
+        if view.reused_at is not None:
+            info["reused_at"] = to_iso(datetime.fromtimestamp(view.reused_at, timezone.utc))
+        if view.stored_at is not None:
+            info["stored_at"] = to_iso(datetime.fromtimestamp(view.stored_at, timezone.utc))
+            info["stored_ranges"] = view.stored_ranges
+        if view.saved:
+            info["saved"] = view.saved
+        if view.savable and status == "completed":
+            info["savable"] = view.savable
+            run.pending.extend(view.pending)
+        run.targets[no].update({k: v for k, v in info.items() if k != "reused_at"})
+        text = json.dumps(info, ensure_ascii=False) if info else None
+        self.db.submit(lambda c: c.execute("UPDATE search_targets SET listing_json=? WHERE search_id=? AND target_no=?",
+                                           (text, run.id, no)))
+
+    def store_decide(self, sid: str, save: bool) -> dict:
+        """一覧を保存するかの選択（設定 listing.store が ask のとき、検索結果の画面で確かめます）。
+
+        選んだ内容を設定にし、保存する場合は、その検索で保存できた範囲を保存します。
+        """
+        self.settings.update({"listing.store": "save" if save else "off"})
+        with self._lock:
+            pending = self._pending.pop(sid, [])
+            if not save:
+                self._pending.clear()
+        saved = 0
+        if save and self.store is not None:
+            max_bytes = int(self.settings.get("listing.store_max_mb")) * 1024 * 1024
+            for key, prefix, items, ts in pending:
+                self.store.save(key, prefix, items, ts, max_bytes)
+                saved += len(items)
+        log.info("一覧の保存: %s（保存した件数 %s）", "保存する" if save else "保存しない", saved)
+        return {"saved": saved, "mode": "save" if save else "off"}
+
     def _cache(self, run: SearchRun) -> ListingCache:
         if not hasattr(run, "cache"):
             run.cache = ListingCache()
@@ -557,6 +633,11 @@ class SearchService:
         self.events.flush()
         self._progress(run)
         self.events.flush()
+        if run.pending and self.store_mode() == "ask":
+            with self._lock:
+                self._pending[run.id] = run.pending
+                for old in list(self._pending)[:-3]:
+                    del self._pending[old]
         self.events.publish("search.done", {"id": run.id, "status": status, "matched": count, "truncated": run.limit_hit,
                                             "elapsed_ms": elapsed})
         log.info("検索が終了しました（%s・一致 %s 件・%.1f 秒）", status, count, elapsed / 1000)

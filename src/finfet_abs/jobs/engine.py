@@ -136,6 +136,9 @@ class JobEngine:
         self.clock = clock
         #: デモモードで、完了の確認の間隔を縮める割合（8.3.3。1 分 = 1 時間なら 60）
         self.time_scale = time_scale or (lambda: 1.0)
+        #: Blob が検索の後に変わったと分かったときに呼ぶ関数（アカウント, サフィックス, コンテナー, Blob 名）。
+        #: 保存した一覧（2026-11-30）から、その Blob を含む範囲を消すために使います
+        self.on_blob_changed: Callable[[str, str, str, str], None] | None = None
         #: 呼び出したときの認証の決め方（3.1.9）。保存した認証情報が削除されたときの探し直しに使います
         self.resolve_auth = resolve_auth
         self._startup_poll = False
@@ -867,6 +870,16 @@ class JobRunner(threading.Thread):
                     errors.update(e)
         if self._auth_blocked(rows, errors, "checking", "pending"):
             return len(rows)
+        if not fresh and self.engine.on_blob_changed is not None:
+            for r in rows:
+                i = infos.get(r["id"])
+                gone = r["id"] in errors and errors[r["id"]][0] == "BlobNotFound"
+                if gone or (i is not None and ((r["tier_at_search"] and i.tier != r["tier_at_search"])
+                                               or (r["etag"] and i.etag and i.etag != r["etag"]))):
+                    try:
+                        self.engine.on_blob_changed(r["storage_account"], r["endpoint_suffix"], r["container"], r["blob_name"])
+                    except Exception:  # noqa: BLE001
+                        log.exception("保存した一覧を更新できませんでした")
         now = self.clock.now()
         for r in rows:
             if r["id"] in errors:
