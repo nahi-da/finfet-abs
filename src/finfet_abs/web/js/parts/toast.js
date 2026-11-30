@@ -40,8 +40,10 @@ const MAX_POPUPS = 4;
  * @param {string} level info / ok / warn / error
  * @param {string} text
  * @param {string} [url]
+ * @param {{label?: string, actions?: {text: string, onClick: () => void}[]}} [opt] label: 左の見出し（既定はレベルごと）。
+ *   actions: 本文の下に並べるボタン（検索の [詳細] など）。url がなくても使えます
  */
-export function activityPopup(level, text, url) {
+export function activityPopup(level, text, url, opt = {}) {
   let box = document.getElementById('popups');
   if (!box) {
     box = h('div', { id: 'popups', class: 'popups', 'aria-live': 'polite' });
@@ -53,9 +55,12 @@ export function activityPopup(level, text, url) {
     ? h('a', { href: url, class: 'popup-body', title: '詳細を開く' }, h('span', { class: 'popup-text', text }), h('span', { class: 'popup-open', text: level === 'error' ? 'エラーの詳細を開く' : '詳細を開く' }))
     : h('div', { class: 'popup-body' }, h('span', { class: 'popup-text', text }));
   if (url) body.addEventListener('click', () => setTimeout(remove, 0));
+  const acts = (opt.actions || []).length ? h('div', { class: 'popup-actions' }, ...opt.actions.map((a) => h('button', {
+    type: 'button', class: 'btn small', text: a.text, onclick: () => { remove(); a.onClick(); },
+  }))) : null;
   const el = h('div', { class: `popup ${level}`, role: level === 'error' ? 'alert' : 'status' },
-    h('span', { class: 'popup-level', text: POPUP_LABEL[level] || 'お知らせ' }),
-    body,
+    h('span', { class: 'popup-level', text: opt.label || POPUP_LABEL[level] || 'お知らせ' }),
+    acts ? h('div', { class: 'popup-main' }, body, acts) : body,
     h('button', { type: 'button', class: 'popup-close', 'aria-label': '閉じる', title: '閉じる', text: '×', onclick: remove }));
   const ms = level === 'error' ? 20000 : 8000;
   let timer = setTimeout(remove, ms);
