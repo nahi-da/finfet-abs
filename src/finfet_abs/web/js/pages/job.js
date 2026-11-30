@@ -8,6 +8,7 @@ import { confirmDialog, infoDialog, openDialog } from '../parts/dialog.js';
 import { pickFolder } from '../parts/folder.js';
 import { checkbox, checkInput, formGrid, radios, radioValue, row, select, setError, textInput } from '../parts/form.js';
 import { openMenu } from '../parts/menu.js';
+import { openRearchive } from '../parts/rearchive-dialog.js';
 import { VirtualTable } from '../parts/table.js';
 import { toast, toastError } from '../parts/toast.js';
 import { cancelJobs, renameJob } from './jobs.js';
@@ -67,6 +68,7 @@ export async function render(ctx) {
       { text: '名前を変更', onClick: async () => { if (await renameJob(job)) refresh(); } },
       { text: 'CSV を出力', onClick: () => api.downloadGet(`/api/v1/jobs/${id}/items.csv`, 'job.csv') },
       { text: 'ログのフォルダーを開く', onClick: () => api.post('/api/v1/fs/open-folder', { path: job.log_dir }).catch((e) => toastError(e)) },
+      job.rearchivable ? { text: `Archive 層に戻す（${num(job.rearchivable)} 件）`, onClick: async () => { if (await openRearchive([id])) refresh(); } } : null,
       ENDED.has(st) ? { text: '削除', onClick: () => remove() } : null,
     ].filter(Boolean)));
     const code = job.last_error ? job.last_error.code : null;
@@ -218,7 +220,8 @@ export async function render(ctx) {
     ['リハイドレート', [['rehydrate_requested_at', '要求日時', 'requested'], ['rehydrate_priority', '優先度', 'prio'],
       ['rehydrate_target_tier', '復元先の層'], ['rehydrate_priority_raised_at', '優先度を上げた日時', 'date'],
       ['next_check_at', '次の確認', 'date'], ['rehydrate_completed_detected_at', '完了を確認した日時', 'date'],
-      ['rehydrate_completed_azure_at', '完了時の層の変更日時（Azure）', 'date']]],
+      ['rehydrate_completed_azure_at', '完了時の層の変更日時（Azure）', 'date'],
+      ['rearchived_at', 'Archive 層に戻した日時', 'date'], ['rearchive_note', 'Archive 層に戻す処理の結果']]],
     ['ダウンロード', [['download_started_at', '開始日時', 'date'], ['download_resumed_at', '最後に再開した日時', 'date'],
       ['download_completed_at', '完了日時', 'date'], ['planned_path', '保存するパス', 'mono'], ['local_path', '保存したファイル', 'mono'],
       ['bytes_downloaded', '取得したバイト数', 'num'], ['attempts', '試行回数', 'num'], ['md5_result', 'MD5 の照合', 'md5']]],

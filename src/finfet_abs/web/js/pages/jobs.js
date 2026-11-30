@@ -7,6 +7,7 @@ import { dateFull, dateShort, num, size, statusClass } from '../format.js';
 import { confirmDialog, openDialog } from '../parts/dialog.js';
 import { openMenu } from '../parts/menu.js';
 import { formGrid, row, select, setError, textInput } from '../parts/form.js';
+import { openRearchive } from '../parts/rearchive-dialog.js';
 import { VirtualTable } from '../parts/table.js';
 import { toast, toastError } from '../parts/toast.js';
 
@@ -87,6 +88,7 @@ export async function render(ctx) {
     const ids = [...selected];
     if (!ids.length) { toast('ジョブを選択してください。'); return; }
     if (action === 'cancel') await cancelJobs(ids);
+    else if (action === 'rearchive') { if (!(await openRearchive(ids))) return; }
     else if (action === 'delete') {
       const ok = await confirmDialog({ title: 'ジョブの記録を削除しますか', body: 'ダウンロード済みのファイルは削除されません。削除した記録は元に戻せません。', okText: '削除する', danger: true });
       if (!ok) return;
@@ -105,12 +107,15 @@ export async function render(ctx) {
     });
     root.append(h('div', { class: 'toolbar' }, button('開始', () => act('start')), button('一時停止', () => act('pause')), button('中止', () => act('cancel'), { caution: true }),
       linkButton('すべて開始', async () => { await api.post('/api/v1/jobs/actions/start-all', {}); load(); }),
+      button('Archive 層に戻す', () => act('rearchive'), { title: 'リハイドレートした Blob を、Archive 層に戻します（選択したジョブ）' }),
       h('div', { class: 'push' }, h('span', { text: '同時に実行するジョブの数' }), conc)));
   } else {
     const kw = h('input', { class: 'input w-mid', type: 'search', placeholder: 'キーワード', 'aria-label': 'キーワード', value: ctx.query.get('q') || '' });
     const res = select([['', 'すべて'], ['completed', '完了'], ['completed_with_errors', '一部失敗'], ['cancelled', '中止']], ctx.query.get('result') || '', { 'aria-label': '結果', onchange: () => { ctx.updateQuery({ result: res.value }); load(); } });
     kw.addEventListener('input', debounce(() => { ctx.updateQuery({ q: kw.value.trim() }); load(); }, 300));
-    root.append(h('div', { class: 'toolbar' }, button('削除', () => act('delete')), kw, h('span', { text: '結果' }), res));
+    root.append(h('div', { class: 'toolbar' }, button('削除', () => act('delete')),
+      button('Archive 層に戻す', () => act('rearchive'), { title: 'リハイドレートした Blob を、Archive 層に戻します（選択したジョブ）' }),
+      kw, h('span', { text: '結果' }), res));
   }
 
   // ---------------------------------------------------------------- 順番の変更（ドラッグ・Alt+↑↓・メニュー）
@@ -128,14 +133,16 @@ export async function render(ctx) {
   const nameCell = (r) => h('a', { href: `/jobs/${r.id}`, class: 'ellipsis', text: r.name, title: r.name });
   const menuCell = (r) => iconButton('more', '操作', (e) => openMenu(e.currentTarget, ended ? [
     { text: '開く', href: `/jobs/${r.id}` },
+    r.rearchivable ? { text: `Archive 層に戻す（${num(r.rearchivable)} 件）`, onClick: async () => { if (await openRearchive([r.id])) load(); } } : null,
     { text: '削除', onClick: async () => { selected.clear(); selected.add(r.id); await act('delete'); } },
-  ] : [
+  ].filter(Boolean) : [
     { text: '先頭に移動して開始', onClick: async () => { await api.post(`/api/v1/jobs/${r.id}/actions/move-top-and-start`, {}); load(); } },
     { text: '先頭へ', onClick: () => moveTo(r.id, 0) },
     { text: '末尾へ', onClick: () => moveTo(r.id, items.length) },
     { text: '名前を変更', onClick: () => rename(r) },
     { text: '中止', onClick: async () => { if (await cancelJobs([r.id])) load(); } },
-  ]));
+    r.rearchivable ? { text: `Archive 層に戻す（${num(r.rearchivable)} 件）`, onClick: async () => { if (await openRearchive([r.id])) load(); } } : null,
+  ].filter(Boolean)));
   const check = (r) => h('input', { type: 'checkbox', checked: selected.has(r.id), 'aria-label': '選択', onchange: (e) => { if (e.target.checked) selected.add(r.id); else selected.delete(r.id); } });
 
   // 認証が使えないジョブは「サインインが必要です」などを状態の横に出します（3.3.9）
@@ -162,6 +169,8 @@ export async function render(ctx) {
     { key: 'name', label: '名前', width: 200, flex: true, fixed: true, render: nameCell },
     { key: 'result', label: '結果', width: 100, render: (r) => h('span', { class: statusClass(r.status), text: RESULT_LABELS[r.status] }) },
     { key: 'count', label: '件数', width: 140, align: 'right', render: (r) => { const by = r.counts.by_status || {}; return `${num((by.completed || [0])[0])} / ${num(r.counts.total || 0)}`; } },
+    { key: 'rearchive', label: 'Archive に戻せる', width: 130, align: 'right', render: (r) => (r.rearchivable ? `${num(r.rearchivable)} 件` : '—'),
+      title: () => 'リハイドレートした Blob のうち、Archive 層に戻せる件数' },
     { key: 'size', label: 'サイズ', width: 100, align: 'right', render: (r) => size(r.counts.bytes || 0) },
     { key: 'targets', label: '接続先', width: 160, render: (r) => r.targets_summary },
     { key: 'ended', label: '終了日時', width: 120, render: (r) => dateShort(r.ended_at), title: (r) => dateFull(r.ended_at) },

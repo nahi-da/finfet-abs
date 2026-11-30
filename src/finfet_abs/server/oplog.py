@@ -12,6 +12,8 @@ import re
 #: (メソッド, パスの正規表現, 操作の名前)。名前の {1} などは、正規表現のグループに置き換えます
 _OPS: list[tuple[str, re.Pattern, str]] = [(m, re.compile(p), n) for m, p, n in [
     ("POST", r"/api/v1/jobs", "ジョブの作成"),
+    ("POST", r"/api/v1/jobs/actions/rearchive", "Archive 層に戻す"),
+    ("POST", r"/api/v1/jobs/actions/rearchive-preview", "Archive 層に戻す（対象の確認）"),
     ("POST", r"/api/v1/jobs/actions/([\w-]+)", "ジョブの一括の操作（{1}）"),
     ("PUT", r"/api/v1/jobs/queue-order", "キューの並べ替え"),
     ("PUT", r"/api/v1/jobs/bandwidth", "帯域の上限の変更"),
