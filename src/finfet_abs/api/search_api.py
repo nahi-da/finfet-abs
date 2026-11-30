@@ -755,7 +755,9 @@ def register(router, app) -> None:
         return {"id": sid, "status": "running" if s["search"].running(sid) else r["status"], "started_at": r["started_at"],
                 "ended_at": r["ended_at"], "matched_count": r["matched_count"], "matched_bytes": r["matched_bytes"],
                 "truncated": bool(r["truncated"]), "elapsed_ms": r["elapsed_ms"], "condition": cond,
-                "targets_summary": targets_summary(cond), "variables_summary": variables_summary(cond), "targets": targets}
+                "targets_summary": targets_summary(cond), "variables_summary": variables_summary(cond), "targets": targets,
+                "tier_counts": json.loads(r["tier_counts_json"]) if r["tier_counts_json"] else {},
+                "max_results": app.settings.get("search.max_results")}
 
     @router.get("/api/v1/searches/{sid}")
     def get_search(req: Request):

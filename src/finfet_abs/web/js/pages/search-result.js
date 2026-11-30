@@ -107,7 +107,8 @@ export async function render(ctx) {
     } else {
       const label = { completed: '完了', cancelled: '中止', failed: '検索の失敗' }[p.status] || p.status;
       head.append(h('strong', { class: statusClass(p.status), text: label }),
-        h('span', { text: `一致 ${num(p.matched_count)} 件・要求 ${num(requests)} 回${p.elapsed_ms ? `・${duration(p.elapsed_ms)}` : ''}` }));
+        h('span', { text: `一致 ${num(p.matched_count)} 件・要求 ${num(requests)} 回${p.elapsed_ms ? `・${duration(p.elapsed_ms)}` : ''}` }),
+        linkButton('検索の詳細', () => import('../parts/search-detail.js').then((m) => m.openSearchDetail(sid))));
       if (targets.length > 1 || hasError) {
         head.append(h('button', { type: 'button', class: 'link-btn', 'aria-expanded': String(expanded || hasError), onclick: () => { expanded = !expanded; drawProgress(p); } }, expanded || hasError ? '接続先ごとの結果を隠す' : '接続先ごとの結果'));
       }

@@ -335,7 +335,14 @@ async function boot() {
     // ポップアップ（v1.5.0）: 新しく届いたものだけ（つなぎ直しで再送された古いものは出しません）。見ているページのものは出しません
     const fresh = !ev?.at || Date.now() / 1000 - ev.at < 60;
     const here = d.url && new URL(d.url, location.href).pathname === location.pathname;
-    if (added !== false && fresh && !here && app.settings?.['ui.activity_popups'] !== false) activityPopup(d.level || 'info', d.text, d.url);
+    // 検索の終了（2026-11-30）: 見ている検索結果のページでも出し、[詳細] で検索の詳細を開きます
+    const isSearch = d.kind === 'search' && d.search_id;
+    if (added !== false && fresh && (!here || isSearch) && app.settings?.['ui.activity_popups'] !== false) {
+      activityPopup(d.level || 'info', d.text, here ? undefined : d.url, isSearch ? {
+        label: '検索',
+        actions: [{ text: '詳細', onClick: () => import('./parts/search-detail.js').then((m) => m.openSearchDetail(d.search_id, { showOpen: !here })) }],
+      } : {});
+    }
     // 通知音・Windows の通知・タスクバーの点滅（v1.8.6）。以前の Windows の通知は、設定を見る場所が誤っていて、出ていませんでした
     if (added !== false && fresh) announce(d, ev, app.settings, (url) => navigate(url));
   });

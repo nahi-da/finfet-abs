@@ -54,6 +54,23 @@ def miss_note(miss: dict) -> dict:
     return {"code": "NO_MATCHING_LEVEL", "note": True, "message": msg, "at": at}
 
 
+def finish_message(status: str, matched: int, listed: int, n_err: int, truncated: bool, elapsed_ms: int) -> tuple[str, str]:
+    """検索の終了のお知らせの（レベル, 文）。"""
+    sec = f"・{elapsed_ms / 1000:.1f} 秒" if elapsed_ms else ""
+    if status == "cancelled":
+        return "info", f"検索を中止しました（それまでの一致 {matched:,} 件）"
+    if status == "failed":
+        return "error", "検索に失敗しました。詳細で、接続先ごとのエラーを確認してください"
+    if n_err:
+        return "warn", f"検索が終了しました（一致 {matched:,} 件{sec}）。{n_err} 件の接続先でエラーが発生しました"
+    if truncated:
+        return "warn", f"一致した Blob が上限の {matched:,} 件に達したため、検索を打ち切りました"
+    if matched == 0:
+        return "warn", (f"一致する Blob はありませんでした（一覧した Blob {listed:,} 件{sec}）" if listed
+                        else f"一致する Blob はありませんでした（一覧の範囲に Blob がありません{sec}）")
+    return "ok", f"検索が終了しました（一致 {matched:,} 件{sec}）"
+
+
 class SearchRun:
     """1つの検索の実行中の状態。"""
 
@@ -543,17 +560,11 @@ class SearchService:
         self.events.publish("search.done", {"id": run.id, "status": status, "matched": count, "truncated": run.limit_hit,
                                             "elapsed_ms": elapsed})
         log.info("検索が終了しました（%s・一致 %s 件・%.1f 秒）", status, count, elapsed / 1000)
-        # お知らせ（v1.5.0。画面はポップアップでも表示します。見ている検索結果のページでは出しません）
-        n_err = sum(1 for t in targets if t["status"] == "error")
-        if status == "completed" and n_err:
-            self.events.publish("notify", {"level": "warn", "text": f"検索が終了しました（一致 {count:,} 件）。{n_err} 件の接続先でエラーが発生しました",
-                                           "url": f"/searches/{run.id}"})
-        elif status == "completed":
-            self.events.publish("notify", {"level": "ok", "text": f"検索が終了しました（一致 {count:,} 件）",
-                                           "url": f"/searches/{run.id}"})
-        elif status == "failed":
-            self.events.publish("notify", {"level": "error", "text": "検索に失敗しました。検索結果ページで、接続先ごとのエラーを確認してください",
-                                           "url": f"/searches/{run.id}"})
+        # お知らせ（v1.5.0）。画面はポップアップでも表示し、[詳細] で検索の詳細を開きます（search_id）
+        level, text = finish_message(status, count, sum(t.get("listed") or 0 for t in targets),
+                                     sum(1 for t in targets if t["status"] == "error"), run.limit_hit, elapsed)
+        self.events.publish("notify", {"level": level, "text": text, "url": f"/searches/{run.id}", "kind": "search",
+                                       "search_id": run.id})
         with self._lock:
             self._runs.pop(run.id, None)
 
