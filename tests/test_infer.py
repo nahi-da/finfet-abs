@@ -128,6 +128,63 @@ class InferTest(unittest.TestCase):
         self.assertEqual([x["count"] for x in c], [10, 1])
 
 
+class MergeTest(unittest.TestCase):
+    """規則性が一部崩れたコンテナーで、候補が割れないこと（2026-11-30。Issue #86）。"""
+
+    def names(self) -> list[str]:
+        out = []
+        for d in range(1, 29):
+            ymd, c = f"2026/02/{d:02d}", f"202602{d:02d}"
+            for app in ("web", "api"):
+                out.append(f"logs/{app}/{ymd}/{app}_{c}.log")
+            if d % 5 == 0:
+                out.append(f"logs/web/{ymd}/web_{c}.log.gz")
+            if d % 7 == 0:
+                out.append(f"logs/api/{ymd}/api_{c}_retry.log")
+            if d % 9 == 0:
+                out.append(f"logs/api/{ymd}/api_{c}_2049.log")
+            if d % 11 == 0:
+                out.append(f"logs/web/{ymd}/web_{c}.csv")
+        return out
+
+    def test_merge_tail(self) -> None:
+        names = self.names()
+        cands = infer.infer((n, 1) for n in names)
+        self.assertEqual(len(cands), 1, [c["pattern"] for c in cands])
+        c = cands[0]
+        self.assertEqual(c["count"], len(names))
+        self.assertEqual((c["first"][:10], c["last"][:10]), ("2026-02-01", "2026-02-28"))
+        tail = [v for v in c["variables"].values() if v.get("label") == "ファイル名の末尾"]
+        self.assertEqual(len(tail), 1)
+        self.assertIn(".log.gz", tail[0]["value"]["options"])
+        cp = infer_compile(c)
+        self.assertEqual(sum(1 for n in names if cp.match(n)), len(names))
+
+    def test_year_after_date(self) -> None:
+        """日時の後の、月が続かない 4 桁は年にしません。"""
+        toks = infer.tokenize("api_20261130_2049.log")
+        self.assertEqual([t.fmt for t in toks if t.kind == "date"], ["YYYYMMDD"])
+        toks = infer.tokenize("logs/2026/report_2026-11.csv")
+        self.assertIn("YYYY", [t.fmt for t in toks if t.kind == "date"])
+
+    def test_sequence_not_merged(self) -> None:
+        """連番の項目がある末尾は、選択肢にまとめません。"""
+        names = [f"x/2026/11/30/app_20261130_{i:03d}.log" for i in range(60)] + ["x/2026/11/30/app_20261130.csv"]
+        cands = infer.infer((n, 1) for n in names)
+        self.assertEqual(len(cands), 2)
+        self.assertIn(r"\d{3}", cands[0]["pattern"])
+
+
+def infer_compile(c: dict):
+    from datetime import datetime, timezone
+
+    from finfet_abs.search.pattern import CompileContext
+    vars_ = {k: (v if v.get("type") != "datetime" else {"type": "datetime", "value": {"mode": "any"}})
+             for k, v in c["variables"].items()}
+    return compile_path(c["pattern"], vars_, input_timezone="utc",
+                        ctx=CompileContext(now_utc=datetime(2026, 11, 30, tzinfo=timezone.utc)))
+
+
 class CollectTest(unittest.TestCase):
     def setUp(self) -> None:
         self.be = MemoryBackend()
