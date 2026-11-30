@@ -631,7 +631,9 @@ export function variableRow(ctx) {
 
     // 年を 4 桁までにします（上限がないと、Chrome は年に 6 桁まで入れられ、4 桁を打っても月に進みません。v1.7.2）
     const MAX = { number: '9999', month: '9999-12', date: '9999-12-31', 'datetime-local': '9999-12-31T23:59:59' };
-    const limit = found && found.complete !== false ? { min: toInputValue(found.start, kind, false), max: toInputValue(found.end, kind, true) } : { max: MAX[kind.type] };
+    // 「Blob が存在する期間」は、入力の上限・下限にしません（2026-11-30。Issue #86: 候補が割れると期間が狭くなり、選べなくなるため）。
+    // 期間の外を指定した場合は、下の要約に注意を表示します
+    const limit = { max: MAX[kind.type] };
     const mk = (val, isEnd, label) => {
       const el = h('input', { type: kind.type, class: 'input dt-input', value: toInputValue(val, kind, isEnd), 'aria-label': label, ...limit });
       if (kind.step) el.step = kind.step;
@@ -708,8 +710,9 @@ export function variableRow(ctx) {
       const spec = v.units[u] || { mode: 'all' };
       v.units[u] = spec;
       let vals;
-      if (u === 'year') vals = fa ? range(fa[0], fb[0]) : range(now.y - 10, now.y + 1);
-      else if (u === 'month') vals = fa && fa[0] === fb[0] && found.complete !== false ? range(fa[1], fb[1]) : range(1, 12);
+      // 年は「Blob が存在する期間」と今年の前後の両方を含めます。月は常に 1〜12（2026-11-30。Issue #86）
+      if (u === 'year') vals = range(Math.min(fa ? fa[0] : now.y, now.y - 10), Math.max(fb ? fb[0] : now.y, now.y + 1));
+      else if (u === 'month') vals = range(1, 12);
       else if (u === 'day') vals = range(1, 31);
       else if (u === 'hour') vals = range(0, 23);
       else vals = range(0, 59);
@@ -718,7 +721,13 @@ export function variableRow(ctx) {
       const on = spec.mode !== 'all';
       const seg = segmented([['all', 'すべて'], ['pick', '指定']], on ? 'pick' : 'all', `${label}の指定`, (m) => {
         if (m === 'all') v.units[u] = { mode: 'all' };
-        else if (!on) v.units[u] = { mode: 'fixed', value: vals[vals.length - 1] };
+        else if (!on) {
+          // 初期値は、Blob が存在する期間の最後（なければ今）の値にします（選択肢の最後にすると、Blob のない値になりうるため）
+          const idx = { year: 0, month: 1, day: 2, hour: 3, minute: 4 }[u];
+          const nowv = { year: now.y, month: now.mo, day: now.d, hour: now.h, minute: 0 }[u];
+          const last = fb && fb[idx] != null ? fb[idx] : nowv;
+          v.units[u] = { mode: 'fixed', value: vals.includes(last) ? last : vals[vals.length - 1] };
+        }
         changed();
       });
       const card = h('div', { class: 'unit-card' }, h('div', { class: 'unit-head' }, h('strong', { text: label }), seg));

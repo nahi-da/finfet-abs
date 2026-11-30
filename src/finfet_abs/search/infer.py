@@ -94,6 +94,10 @@ def _mark_dates(toks: list[Tok]) -> None:
             assign(tok, _COMPACT[len(n)][0])
             continue
         if len(n) == 4 and 1970 <= int(n) <= 2100 and (prev_word in (None, "y", "year")):
+            # すでに日時がある後の、キーのない 4 桁（api_20261130_2049.log の 2049 など）は、月が続く場合だけ年にします
+            # （連番などを年と見なすと、名前ごとに形が変わり、候補が割れるため。2026-11-30 の Issue #86）
+            if prev_word is None and last_unit and not _month_follows(toks, i):
+                continue
             assign(tok, "YYYY")
             continue
         if len(n) != 2:
@@ -112,6 +116,12 @@ def _mark_dates(toks: list[Tok]) -> None:
             fmt = {"M": "MM", "D": "DD", "h": "hh", "m": "mm", "s": "ss"}[nxt]
             if _in_range(fmt, v) and _near_previous_date(toks, i):
                 assign(tok, fmt)
+
+
+def _month_follows(toks: list[Tok], i: int) -> bool:
+    """toks[i] の後に、区切り（2 文字以内）と月と見なせる 2 桁が続くか。"""
+    return (i + 2 < len(toks) and toks[i + 1].kind == "lit" and len(toks[i + 1].text) <= 2
+            and toks[i + 2].kind == "num" and len(toks[i + 2].text) == 2 and 1 <= int(toks[i + 2].text) <= 12)
 
 
 def _near_previous_date(toks: list[Tok], i: int) -> bool:
@@ -220,6 +230,20 @@ class FieldStat:
                 if len(self.tokvals[i]) <= MAX_CHOICES + 1:
                     self.tokvals[i].add(r)
 
+    def merge(self, other: "FieldStat") -> None:
+        """ほかのグループの同じ位置の集計を合わせます（似た形の候補をまとめるとき）。"""
+        for text, n in other.values.items():
+            self.add(text)
+            if not self.overflow:
+                self.values[text] += n - 1
+        if other.overflow:
+            self.overflow = True
+            self.prefix = other.prefix if self.prefix is None else _common_prefix(self.prefix, other.prefix or "")
+            self.suffix = other.suffix if self.suffix is None else _common_suffix(self.suffix, other.suffix or "")
+            self.minlen = min(self.minlen, other.minlen)
+            self.digits = self.digits and other.digits
+            self.shapes |= other.shapes
+
 
 def _common_prefix(a: str, b: str) -> str:
     n = 0
@@ -279,14 +303,14 @@ def infer(items: Iterable[tuple[str, int | None]], *, max_candidates: int = MAX_
         key = tuple(_seg_key(p, i == len(segs) - 1) for i, p in enumerate(segs))
         g = groups.get(key)
         if g is None:
-            g = groups[key] = Group(key, stats=[[FieldStat() if k == "F" or k.startswith("E:") else None for k in sk]
+            g = groups[key] = Group(key, stats=[[FieldStat() if k == "F" or k.startswith(("E:", "D:")) else None for k in sk]
                                                 for sk in key])
         g.names.append(name)
         g.sizes.append(size or 0)
         for parts, st in zip(segs, g.stats):
             for p, s in zip(parts, st):
                 if s is not None:
-                    s.add(p[1])
+                    s.add(p[3] if p[0] == "D" else p[1])
         dparts = _date_parts(toks)
         base = dparts.get("dt")
         d = _to_datetime(base)
@@ -305,7 +329,7 @@ def infer(items: Iterable[tuple[str, int | None]], *, max_candidates: int = MAX_
             if dm is not None:
                 g.dates_merged.append(dm)
     merged: dict[str, dict] = {}
-    for g in groups.values():
+    for g in _merge_similar(list(groups.values())):
         pat, variables = _pattern_of(g)
         extra = [v for v in variables if v != "dt" and variables[v].get("type") == "datetime"]
         same = [v for v in extra if v not in g.conflict] if "dt" in variables else []
@@ -337,6 +361,91 @@ def infer(items: Iterable[tuple[str, int | None]], *, max_candidates: int = MAX_
     for c in out:
         c["first"] = c["first"].isoformat() if c["first"] else None
         c["last"] = c["last"].isoformat() if c["last"] else None
+    return out
+
+
+#: ファイル名の末尾をまとめた部分のキー（_pattern_of で選択肢の変数にします）
+TAIL = "T"
+
+
+def _tail_texts(keys: tuple, stats: list) -> set[str] | None:
+    """末尾の部分（キーと集計の並び）の文字の組み合わせ。多すぎる・値が分からない場合は None。"""
+    out = {""}
+    for k, s in zip(keys, stats):
+        if k.startswith("L:"):
+            vals = [k[2:]]
+        elif s is None or s.overflow or (s.digits and len(s.values) > MAX_DIGIT_CHOICES):
+            return None  # 値が分からない・連番（数字だけで種類が多い）の項目は、選択肢にしません
+        else:
+            vals = list(s.values)
+        out = {a + b for a in out for b in vals}
+        if len(out) > MAX_SEG_CHOICES:
+            return None
+    return out
+
+
+def _merge_similar(groups: list[Group]) -> list[Group]:
+    """階層の数・最後の階層より前の形・ファイル名の最初の日時までの形が同じグループを、1 つにまとめます（2026-11-30。Issue #86）。
+
+    違いのある末尾（拡張子・追加の項目・.gz など）は、末尾の全体を値にした 1 つの項目（TAIL）にします。
+    末尾の種類が多すぎる場合・末尾が空になるグループがある場合は、まとめません。
+    """
+    clusters: dict[tuple, list[Group]] = {}
+    for g in groups:
+        last = g.key[-1]
+        d = next((i for i, k in enumerate(last) if k.startswith("D:")), None)
+        ck = (g.key[:-1], last[:d + 1]) if d is not None else ("solo", id(g))
+        clusters.setdefault(ck, []).append(g)
+    out: list[Group] = []
+    for ck, gs in clusters.items():
+        if len(gs) == 1 or ck[0] == "solo":
+            out.extend(gs)
+            continue
+        h = len(ck[1])
+        texts: set[str] = set()
+        ok = True
+        for g in gs:
+            t = _tail_texts(g.key[-1][h:], g.stats[-1][h:])
+            if t is None or "" in t:
+                ok = False
+                break
+            texts |= t
+            if len(texts) > MAX_SEG_CHOICES:
+                ok = False
+                break
+        if not ok:
+            out.extend(gs)
+            continue
+        base = max(gs, key=lambda x: len(x.names))
+        key = base.key[:-1] + (ck[1] + (TAIL,),)
+        stats: list = []
+        for si in range(len(key)):
+            n = len(key[si]) - (1 if si == len(key) - 1 else 0)
+            row = []
+            for pi in range(n):
+                if base.stats[si][pi] is None:
+                    row.append(None)
+                    continue
+                st = FieldStat()
+                for g in gs:
+                    st.merge(g.stats[si][pi])
+                row.append(st)
+            stats.append(row)
+        tail = FieldStat()
+        for t in sorted(texts):
+            tail.add(t)
+        stats[-1].append(tail)
+        m = Group(key, stats=stats)
+        for g in gs:
+            m.names.extend(g.names)
+            m.sizes.extend(g.sizes)
+            m.dates.extend(g.dates)
+            m.conflict |= g.conflict
+        # dt と dt2 以降を合わせた値は、すべてのグループで求めた場合だけ使います
+        if all(len(g.dates_merged) == len(g.dates) for g in gs):
+            for g in gs:
+                m.dates_merged.extend(g.dates_merged)
+        out.append(m)
     return out
 
 
@@ -388,6 +497,20 @@ def _pattern_of(g: Group) -> tuple[str, dict]:
                     seg_lit += lit_part
                 continue
             vals = list(s.values)
+            if k == TAIL and not s.overflow:
+                # まとめた末尾（.log・.log.gz・_retry.log など）: 共通の先頭の区切り（「.」など）は文字にし、残りを選択肢にします
+                seg_lit = None
+                pre = _cut_prefix(s.prefix or "")
+                core = [v[len(pre):] for v in vals]
+                if any(c == "" for c in core):
+                    pre, core = "", vals
+                n_choice += 1
+                name = _choice_name("", n_choice, variables)
+                opts = sorted(set(core), key=_natural)
+                variables[name] = {"type": "choice", "label": "ファイル名の末尾",
+                                   "value": {"options": opts, "selected": list(opts)}}
+                out.append(escape(pre) + "{{" + name + "}}")
+                continue
             if not s.overflow and len(vals) == 1:
                 out.append(escape(vals[0]))
                 if seg_lit is not None:
