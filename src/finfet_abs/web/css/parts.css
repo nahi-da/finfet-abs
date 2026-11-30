@@ -173,6 +173,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
 }
 
 .field-error { color: var(--danger); margin-top: var(--sp-1); }
+/* ダイアログの下の帯で、ボタンを押せない理由（ジョブの作成など） */
+.foot-reason { color: var(--danger); font-size: var(--fs-small, 0.875rem); }
 .field-note { color: var(--text-muted); }
 
 /* ---- フォーム（ラベルと入力欄の2列。4.1.2） */
