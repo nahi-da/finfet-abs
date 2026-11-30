@@ -175,6 +175,44 @@ class MergeTest(unittest.TestCase):
         self.assertIn(r"\d{3}", cands[0]["pattern"])
 
 
+class RepeatedChoiceTest(unittest.TestCase):
+    """繰り返し現れる値は、種類が多くても選択肢の変数にします（2026-11-30。検索で値を選べるように）。"""
+
+    def test_repeated_values_become_choices(self) -> None:
+        stores = [f"sales/{s:04d}/202611{d:02d}.csv" for d in range(1, 21) for s in range(1, 151)]
+        hosts = [f"syslog/{r}-{n:02d}/2026/11/{d:02d}/messages.log" for d in range(1, 6) for r in ("web", "db", "app") for n in range(1, 41)]
+        for names, n_opt in ((stores, 150), (hosts, 120)):
+            c = infer.infer((n, 1) for n in names)[0]
+            self.assertNotIn("[^/]", c["pattern"])
+            self.assertNotIn(r"\d", c["pattern"])
+            ch = [v for v in c["variables"].values() if v.get("type") == "choice"]
+            self.assertEqual([len(v["value"]["options"]) for v in ch], [n_opt])
+            cp = infer_compile(c)
+            self.assertTrue(all(cp.match(n) for n in names))
+
+    def test_unique_values_stay_regex(self) -> None:
+        """名前ごとに違う値（連番・GUID）は、正規表現のままにします。"""
+        import uuid
+        seq = [f"backup/202611{d:02d}/db_{i:06d}.bak" for i, d in enumerate([x % 28 + 1 for x in range(200)])]
+        c = infer.infer((n, 1) for n in seq)[0]
+        self.assertIn(r"\d{6}", c["pattern"])
+        guids = [f"exports/2026-11-{d:02d}/{uuid.UUID(int=(d * 7919 + k) * 104729)}.json" for d in range(1, 29) for k in range(9)]
+        cands = infer.infer((n, 1) for n in guids)
+        self.assertEqual(len(cands), 1)  # GUID の先頭の数字（12ab… など）を時と見なして、候補が割れない
+        self.assertIn("[^/]+", cands[0]["pattern"])
+
+    def test_year_month_folder(self) -> None:
+        toks = infer.tokenize("docs/a/202601/report_20260105.pdf")
+        self.assertEqual([t.fmt for t in toks if t.kind == "date"], ["YYYYMM", "YYYYMMDD"])
+        # 日時の後の 6 桁（時分秒など）は、年月にしません
+        toks = infer.tokenize("db_20260101_201201.bak")
+        self.assertEqual([t.fmt for t in toks if t.kind == "date"], ["YYYYMMDD"])
+        names = [f"docs/部署{k}/2026{m:02d}/報告_2026{m:02d}{d:02d}.pdf" for k in range(3) for m in (1, 2) for d in (1, 15)]
+        c = infer.infer((n, 1) for n in names)[0]
+        self.assertIn("{{dt=YYYYMM}}", c["pattern"])
+        self.assertTrue(all(infer_compile(c).match(n) for n in names))
+
+
 def infer_compile(c: dict):
     from datetime import datetime, timezone
 
