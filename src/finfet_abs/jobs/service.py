@@ -491,7 +491,9 @@ class JobService:
                 "unfinished": sum((counts.get("by_status") or {}).get(s, [0, 0])[0] for s in UNFINISHED)}
 
     def get(self, job_id: str) -> dict:
+        from . import rearchive
         out = self.public(self._job(job_id))
+        out["rearchivable"] = rearchive.counts_by_job(self.db, [job_id]).get(job_id, 0)
         if out["source_job_id"]:
             src = self.db.query_one("SELECT name, created_at FROM jobs WHERE id=?", (out["source_job_id"],))
             out["source_job"] = {"id": out["source_job_id"], "name": src["name"], "created_at": src["created_at"]} if src \
@@ -508,6 +510,11 @@ class JobService:
             rows = self.db.query(f"SELECT * FROM jobs WHERE status IN ({','.join('?' * len(QUEUE))}) ORDER BY queue_order",
                                  list(QUEUE))
         items = [self.public(r) for r in rows]
+        # Archive 層に戻せる Blob の数（2026-11-30）
+        from . import rearchive
+        n_re = rearchive.counts_by_job(self.db, [i["id"] for i in items])
+        for i in items:
+            i["rearchivable"] = n_re.get(i["id"], 0)
         if q:
             words = q.lower().split()
             items = [i for i in items if all(w in f"{i['name']} {i['targets_summary']}".lower() for w in words)]

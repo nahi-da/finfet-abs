@@ -187,10 +187,17 @@ def _migrate_2(conn: sqlite3.Connection) -> None:
     conn.execute("ALTER TABLE job_items ADD COLUMN account TEXT")
 
 
+def _migrate_3(conn: sqlite3.Connection) -> None:
+    """2026-11-30: リハイドレートした Blob を Archive 層に戻した日時と、戻さなかった理由。"""
+    conn.execute("ALTER TABLE job_items ADD COLUMN rearchived_at TEXT")
+    conn.execute("ALTER TABLE job_items ADD COLUMN rearchive_note TEXT")
+
+
 #: 移行の関数（番号 → 関数）。番号は移行した後の schema_version です。
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _migrate_1,
     2: _migrate_2,
+    3: _migrate_3,
 }
 
 LATEST_VERSION = max(MIGRATIONS)

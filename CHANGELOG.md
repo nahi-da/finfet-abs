@@ -11,6 +11,10 @@
   - アクティビティログ（従来のログプロファイル。`insights-operational-logs`）・Microsoft Defender XDR のストリーミング API・Network Watcher のパケットキャプチャ・App Service のログ（Blob に保存）・Application Insights の連続エクスポート（廃止）・Cost Management のエクスポート・仮想マシンのブート診断
   - パスの形式を公式のドキュメントで確認できなかった形式は、「（未確認）」と表示します
 - リソースログの「リソースの種類」に、App Service のデプロイスロット・App Service Environment・SQL Database・Cosmos DB・AKS・Front Door など 33 種類を追加しました。「ログのカテゴリ」の候補も増やしました（App Service の診断設定のカテゴリなど）（#84）
+- リハイドレートした Blob を、Archive 層に戻せるようにしました
+  - ジョブページ（キュー・終了）でジョブを選んで [Archive 層に戻す] をクリックします。複数のジョブをまとめて選べ、複数のジョブにある同じ Blob は 1 回だけ戻します
+  - 対象は、検索した時点で Archive 層にあり、本ツールでリハイドレートの完了を確認した Blob だけです。処理中のジョブの Blob・取得の後に書き換えられた Blob・リハイドレート中の Blob は戻しません
+  - 終了のタブに「Archive に戻せる」件数を表示します。Blob の詳細と CSV に、戻した日時と結果を記録します
 
 ### 変更
 

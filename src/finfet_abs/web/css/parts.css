@@ -715,3 +715,7 @@ a.popup-body:hover .popup-open { text-decoration: underline; }
 .tut-done-text { display: flex; flex-direction: column; gap: 2px; }
 .tut-done-msg { font-weight: 400; color: var(--text); }
 .tut-done-mark { display: inline-grid; place-items: center; width: 1.5em; height: 1.5em; border-radius: 50%; background: color-mix(in srgb, var(--ok, #4cc38a) 20%, transparent); }
+
+/* Archive 層に戻すダイアログ（2026-11-30） */
+.rearchive-conds { margin: var(--sp-2) 0; padding-left: 1.25rem; }
+.rearchive-conds li { margin: var(--sp-1) 0; }

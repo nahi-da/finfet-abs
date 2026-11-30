@@ -130,7 +130,25 @@ def register(router, app) -> None:
             return json_response({"changed": jobs.cancel(ids)})
         if action == "delete":
             return json_response({"deleted": jobs.delete(ids, remove_parts=bool(body.get("remove_parts")))})
+        if action == "rearchive-preview":
+            from ..jobs import rearchive
+            return json_response(rearchive.preview(jobs.db, [str(x) for x in ids]))
+        if action == "rearchive":
+            return _rearchive([str(x) for x in ids])
         raise NotFound("操作が見つかりません。")
+
+    def _rearchive(ids: list[str]):
+        """リハイドレートした Blob を Archive 層に戻します（2026-11-30）。経過はイベント rearchive.progress、結果は task.done。"""
+        from ..jobs import rearchive
+        if not rearchive.preview(jobs.db, ids)["blobs"]:
+            raise AppError("NOTHING_TO_REARCHIVE", "Archive 層に戻せる Blob がありません。", status=409)
+        holder: dict = {}
+
+        def progress(done: int, total: int) -> None:
+            app.events.publish("rearchive.progress", {"id": holder.get("id"), "done": done, "total": total})
+        tid = s["tasks"].submit(lambda: rearchive.run(engine, ids, progress), "rearchive")
+        holder["id"] = tid
+        return json_response({"task_id": tid}, 202)
 
     @router.put("/api/v1/jobs/queue-order")
     def queue_order(req: Request):

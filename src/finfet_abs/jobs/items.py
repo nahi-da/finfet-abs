@@ -53,6 +53,7 @@ def public(r, progress: dict | None = None) -> dict:
         "rehydrate_priority": r["rehydrate_priority"], "rehydrate_target_tier": r["rehydrate_target_tier"],
         "rehydrate_completed_detected_at": r["rehydrate_completed_detected_at"],
         "rehydrate_completed_azure_at": r["rehydrate_completed_azure_at"], "next_check_at": r["next_check_at"],
+        "rearchived_at": r["rearchived_at"], "rearchive_note": r["rearchive_note"],
         "download_started_at": r["download_started_at"], "download_completed_at": r["download_completed_at"],
         "planned_path": r["planned_path"], "local_path": r["local_path"], "bytes_downloaded": r["bytes_downloaded"],
         "progress_bytes": p["bytes"] if p else None, "error_code": r["error_code"], "error_message": r["error_message"],
@@ -91,6 +92,7 @@ def to_csv(db, job_id: str, f: dict) -> bytes:
     head = ["ストレージアカウント", "コンテナー", "Blob 名", "URL", "状態", "理由", "種類", "サイズ", "ETag", "Content-MD5",
             "作成日時", "最終更新日時", "検索時の層", "検索時のリハイドレートの状態", "層の変更日時",
             "リハイドレートの要求日時", "優先度", "復元先の層", "優先度を上げた日時", "完了を確認した日時", "完了時の層の変更日時（Azure）",
+            "Archive 層に戻した日時", "Archive 層に戻す処理の結果",
             "ダウンロードの開始日時", "最後に再開した日時", "ダウンロードの完了日時", "保存するパス", "保存したファイル",
             "取得したバイト数", "試行回数", "MD5 の照合", "エラーコード", "エラーの内容", "認証方式", "保存した認証情報の ID"]
     w.writerow(head)
@@ -102,6 +104,7 @@ def to_csv(db, job_id: str, f: dict) -> bytes:
                     r["archive_status_at_search"] or "", r["access_tier_change_time"] or "", requested,
                     r["rehydrate_priority"] or "", r["rehydrate_target_tier"] or "", r["rehydrate_priority_raised_at"] or "",
                     r["rehydrate_completed_detected_at"] or "", r["rehydrate_completed_azure_at"] or "",
+                    r["rearchived_at"] or "", r["rearchive_note"] or "",
                     r["download_started_at"] or "", r["download_resumed_at"] or "", r["download_completed_at"] or "",
                     r["planned_path"] or "", r["local_path"] or "", r["bytes_downloaded"] or 0, r["attempts"] or 0,
                     r["md5_result"] or "", r["error_code"] or "", r["error_message"] or "", r["auth_kind"] or "",
