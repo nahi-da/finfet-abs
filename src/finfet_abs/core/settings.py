@@ -86,6 +86,12 @@ SCHEMA: list[Field] = [
     _b("listing.reuse", True),
     _i("listing.ttl_minutes", 30, 1, 1440),
     _i("listing.max_items", 1000000, 10000, 5000000),
+    # 一覧の保存（2026-11-30。依頼者の要望）: 期間が終わった範囲の一覧をディスクに保存し、次からの検索に使います。
+    # ask: 初めて保存できる範囲がある検索が終わったときに、利用者に確かめます（選んだ内容を、この設定にします）
+    _c("listing.store", "ask", "ask", "save", "off"),
+    _i("listing.store_margin_hours", 48, 0, 2160),
+    _i("listing.store_tier_days", 7, 1, 365),
+    _i("listing.store_max_mb", 1024, 50, 100000),
     # 曜日・祝日の絞り込み（v1.6.0）: 祝日として扱う日・扱わない日（YYYY-MM-DD を改行か「,」で区切る）
     _s("holidays.extra", "", 20000),
     _s("holidays.not_holiday", "", 20000),

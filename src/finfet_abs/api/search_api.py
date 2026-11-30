@@ -750,18 +750,38 @@ def register(router, app) -> None:
         targets = [{"no": t["target_no"], "storage_account": t["storage_account"], "endpoint_suffix": t["endpoint_suffix"],
                     "container": t["container"], "status": t["status"], "listed": t["listed_count"],
                     "matched": t["matched_count"], "requests": t["request_count"], "elapsed_ms": t["elapsed_ms"],
-                    "error": json.loads(t["error_json"]) if t["error_json"] else None}
+                    "error": json.loads(t["error_json"]) if t["error_json"] else None,
+                    "listing": json.loads(t["listing_json"]) if t["listing_json"] else None}
                    for t in app.db.query("SELECT * FROM search_targets WHERE search_id=? ORDER BY target_no", (sid,))]
         return {"id": sid, "status": "running" if s["search"].running(sid) else r["status"], "started_at": r["started_at"],
                 "ended_at": r["ended_at"], "matched_count": r["matched_count"], "matched_bytes": r["matched_bytes"],
                 "truncated": bool(r["truncated"]), "elapsed_ms": r["elapsed_ms"], "condition": cond,
                 "targets_summary": targets_summary(cond), "variables_summary": variables_summary(cond), "targets": targets,
                 "tier_counts": json.loads(r["tier_counts_json"]) if r["tier_counts_json"] else {},
-                "max_results": app.settings.get("search.max_results")}
+                "max_results": app.settings.get("search.max_results"),
+                "listing_store": s["search"].store_mode(), "store_tier_days": app.settings.get("listing.store_tier_days"),
+                "store_margin_hours": app.settings.get("listing.store_margin_hours")}
 
     @router.get("/api/v1/searches/{sid}")
     def get_search(req: Request):
         return json_response(search_info(req.params["sid"]))
+
+    @router.post("/api/v1/searches/{sid}/listing-store")
+    def listing_store_decide(req: Request):
+        """一覧を保存するかの選択（2026-11-30）。選んだ内容を設定 listing.store にします。"""
+        return json_response(s["search"].store_decide(req.params["sid"], bool(req.json().get("save"))))
+
+    @router.get("/api/v1/listing/store")
+    def listing_store_summary(req: Request):
+        """保存した一覧の、接続先ごとの状況（設定のページに表示します）。"""
+        return json_response(s["liststore"].summary())
+
+    @router.post("/api/v1/listing/store/clear")
+    def listing_store_clear(req: Request):
+        """保存した一覧を消します（接続先の指定がなければ、すべて）。"""
+        body = req.json() or {}
+        n = s["liststore"].clear(body.get("storage_account"), body.get("endpoint_suffix"), body.get("container"))
+        return json_response({"removed": n})
 
     @router.get("/api/v1/searches/{sid}/results")
     def results(req: Request):

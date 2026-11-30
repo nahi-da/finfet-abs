@@ -193,11 +193,17 @@ def _migrate_3(conn: sqlite3.Connection) -> None:
     conn.execute("ALTER TABLE job_items ADD COLUMN rearchive_note TEXT")
 
 
+def _migrate_4(conn: sqlite3.Connection) -> None:
+    """2026-11-30: 検索の接続先ごとの、保持・保存した一覧の使い方（保存した一覧を使ったか・保存した件数など）。"""
+    conn.execute("ALTER TABLE search_targets ADD COLUMN listing_json TEXT")
+
+
 #: 移行の関数（番号 → 関数）。番号は移行した後の schema_version です。
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _migrate_1,
     2: _migrate_2,
     3: _migrate_3,
+    4: _migrate_4,
 }
 
 LATEST_VERSION = max(MIGRATIONS)

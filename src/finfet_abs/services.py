@@ -89,8 +89,11 @@ def setup_services(app) -> None:
     from .jobs.limits import Limits
     limits = Limits(app.settings)
     s["limits"] = limits
+    from .search.liststore import ListStore
+    s["liststore"] = ListStore(app.location.data_dir / "listings.db")
     s["search"] = SearchService(db=app.db, events=app.events, settings=app.settings, backend=lambda: s["backend"],
-                                history=s["history"], clock=app.clock, connection=lambda: limits.request())
+                                history=s["history"], clock=app.clock, connection=lambda: limits.request(),
+                                store=s["liststore"])
     s["results"] = ResultsService(app.db)
     s["url_sessions"] = UrlSessions()
     s["import_sessions"] = ImportSession()
@@ -103,6 +106,8 @@ def setup_services(app) -> None:
                                 backend=lambda: s["backend"], limits=limits, logs_dir=app.location.job_logs_dir,
                                 clock=app.clock, resolve_auth=lambda t: s["targets"].resolve(t),
                                 time_scale=(lambda: app.settings.get("demo.time_scale")) if app.demo else None)
+    # ジョブの確認で、Blob がない・層や内容が検索の時と違うと分かったら、その Blob を含む保存した一覧の範囲を消します（2026-11-30）
+    s["job_engine"].on_blob_changed = lambda a, suf, c, n: s["liststore"].invalidate(a, suf, c, n)
 
     def on_limits(keys: list[str]) -> None:
         if any(k.startswith("transfer.") for k in keys):

@@ -1,8 +1,8 @@
 // 設定のページ（4.9）。
 
 import * as api from '../api.js';
-import { button, h, linkButton, removeButton } from '../dom.js';
-import { mbps } from '../format.js';
+import { button, clear, h, linkButton, removeButton } from '../dom.js';
+import { dateShort, mbps, num, size } from '../format.js';
 import { confirmDialog } from '../parts/dialog.js';
 import { pickFolder } from '../parts/folder.js';
 import { hint } from '../parts/hint.js';
@@ -78,6 +78,10 @@ const HELP = {
   'listing.reuse': '検索とパスパターンの自動生成で取得した Blob の一覧を、メモリ上に一定時間保持します。次の検索では保持した範囲を再利用し、保持していない範囲のみを Azure から取得するため、検索時間を短縮できます。保持した一覧はディスクには保存せず、本ツールの終了時に破棄します。ただし、保持している間に追加・変更された Blob は検索結果に反映されません。最新の状態で検索する場合は、検索ページの [最新の情報に更新] を使用してください。',
   'listing.ttl_minutes': '取得した一覧を保持する時間です。この時間を過ぎた一覧は破棄し、次の検索で再取得します。',
   'listing.max_items': '保持する一覧の合計件数の上限です。上限を超える場合は、古い一覧から破棄します。1 件あたり数百バイトのメモリを使用します。',
+  'listing.store': '期間が終わった範囲の Blob の一覧を、データ保存先（listings.db）に保存し、次からの検索で使います。保存した範囲は Azure から取得しないため、検索が速くなります。期間が終わったかは、パスパターンの日時で判断します。保存するのは Blob 名・サイズ・層などで、SAS などの秘密は保存しません。保存の後に追加・変更された Blob は、検索結果の [最新の情報で検索し直す] を使うまで反映されません。「確認する」では、保存できる範囲がある検索が初めて終わったときに、検索結果の画面で確認し、選んだ内容をこの設定にします。「一覧の保持」が無効の場合は、使いません。',
+  'listing.store_margin_hours': 'パスの日時の期間が終わってから、この時間を過ぎた範囲だけを保存します（遅れて書き込まれる Blob を取りこぼさないため）。タイムゾーンの違いとして、さらに 14 時間を見込みます。期間が終わった後も書き込まれる形式（コストのエクスポートなど）では、長めにしてください。',
+  'listing.store_tier_days': '保存してからこの日数を過ぎた一覧を使った検索では、検索結果に「層が変わっている可能性があります」と表示します。',
+  'listing.store_max_mb': '保存した一覧の容量の上限です。上限を超える場合は、最後に使った日時が古い範囲から削除します。',
   'holidays.extra': '日時の変数で祝日を除外する場合などに、祝日として扱う日（会社の休日など）です。YYYY-MM-DD の形式で、複数指定する場合は「,」で区切ります。',
   'holidays.not_holiday': '日本の祝日のうち、祝日として扱わない日（出勤日とする祝日など）です。YYYY-MM-DD の形式で、複数指定する場合は「,」で区切ります。',
   'history.max_entries': '検索履歴を保持する数の上限です。ピン留めした履歴は削除しません。',
@@ -195,6 +199,11 @@ function sections() {
         ['listing.reuse', '一覧の保持', 'check', { text: '取得した Blob の一覧を一定時間保持し、次の検索で再利用する' }],
         ['listing.ttl_minutes', '一覧を保持する時間', 'num', { unit: '分' }],
         ['listing.max_items', '保持する一覧の上限', 'num', { unit: '件' }],
+        ['listing.store', '一覧の保存', 'select', { options: [['ask', '確認する'], ['save', '保存して使う'], ['off', '保存しない']] }],
+        ['listing.store_margin_hours', '保存する範囲の余裕', 'num', { unit: '時間（期間が終わってから）' }],
+        ['listing.store_tier_days', '層の注意を表示する日数', 'num', { unit: '日' }],
+        ['listing.store_max_mb', '保存する容量の上限', 'num', { unit: 'MB' }],
+        ['__liststore', '保存した一覧', 'liststore'],
       ],
     },
     {
@@ -374,6 +383,38 @@ export async function render(ctx) {
           linkButton('フォルダーを開く', () => api.post('/api/v1/fs/open-folder', { path: res.data_dir }).catch((e) => toastError(e)))];
         if (session.acl_warning) parts.push(h('div', { class: 'warn', text: 'データフォルダーのアクセス制限（ACL）を設定できませんでした。ほかのユーザーがデータを閲覧できる可能性があります。' }));
         return row(label, parts);
+      }
+      case 'liststore': {
+        // 保存した一覧（2026-11-30）: 接続先ごとの範囲の数・件数・容量と、削除
+        const box = h('div', { class: 'liststore' });
+        const draw = async () => {
+          clear(box);
+          let s;
+          try { s = await api.get('/api/v1/listing/store'); } catch (e) { box.append(h('div', { class: 'danger', text: e.message })); return; }
+          if (!s.targets.length) { box.append(h('div', { class: 'muted', text: '保存した一覧はありません。' })); return; }
+          const del = async (t) => {
+            const all = !t;
+            const ok = await confirmDialog({ title: all ? '保存した一覧をすべて削除しますか' : '保存した一覧を削除しますか',
+              body: all ? '保存したすべての一覧を削除します。次の検索では、Blob の一覧を Azure から取得します。'
+                : `${t.storage_account} / ${t.container} の保存した一覧を削除します。次の検索では、Blob の一覧を Azure から取得します。`, okText: '削除' });
+            if (!ok) return;
+            try {
+              const r = await api.post('/api/v1/listing/store/clear', t ? { storage_account: t.storage_account, endpoint_suffix: t.endpoint_suffix, container: t.container } : {});
+              toast(`保存した一覧を削除しました（範囲 ${num(r.removed)} 個）`);
+            } catch (e) { toastError(e); }
+            draw();
+          };
+          box.append(h('div', { class: 'table-scroll' }, h('table', { class: 'simple-table' },
+            h('thead', null, h('tr', null, ...['ストレージアカウント / コンテナー', '範囲', '件数', '容量', '保存した日時', ''].map((x) => h('th', { text: x })))),
+            h('tbody', null, s.targets.map((t) => h('tr', null,
+              h('td', { text: `${t.storage_account} / ${t.container}` }), h('td', { class: 'num', text: num(t.ranges) }),
+              h('td', { class: 'num', text: num(t.items) }), h('td', { class: 'num', text: size(t.bytes) }),
+              h('td', { text: t.oldest.slice(0, 10) === t.newest.slice(0, 10) ? dateShort(t.oldest) : `${dateShort(t.oldest)} 〜 ${dateShort(t.newest)}` }),
+              h('td', null, removeButton('削除', () => del(t)))))))),
+          h('div', { class: 'line' }, h('span', { class: 'muted', text: `合計 ${size(s.bytes)}` }), removeButton('すべて削除', () => del(null))));
+        };
+        draw();
+        return row(label, [box]);
       }
       case 'tutorial':
         // チュートリアル（4.12）: 通常のモードでは、デモモードの本ツールを起動して新しいタブで始めます

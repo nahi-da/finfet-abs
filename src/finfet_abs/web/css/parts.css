@@ -719,3 +719,11 @@ a.popup-body:hover .popup-open { text-decoration: underline; }
 /* Archive 層に戻すダイアログ（2026-11-30） */
 .rearchive-conds { margin: var(--sp-2) 0; padding-left: 1.25rem; }
 .rearchive-conds li { margin: var(--sp-1) 0; }
+
+/* 一覧の保存（2026-11-30）: 検索結果の画面の、保存した一覧を使ったことの表示と、保存するかの確認 */
+.store-box:empty { display: none; }
+.store-box .notice { margin: var(--sp-2) 0; }
+.store-box .store-used { border-color: var(--line); background: var(--bg-raised); }
+.store-box .store-used .line { margin-top: 0; flex-wrap: wrap; }
+.liststore .simple-table td.num { text-align: right; }
+.liststore .line { display: flex; gap: var(--sp-2); align-items: center; margin-top: var(--sp-2); }
