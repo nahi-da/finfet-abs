@@ -124,3 +124,23 @@ def setup_services(app) -> None:
                               unused_seconds=getattr(app, "unused_exit_seconds", None))
     s["auto_exit"].start()
     app.on_stop(s["auto_exit"].stop)
+
+    # 更新の確認（2026-12-01）: 起動時に GitHub の最新の版を確認し、新しい版があればお知らせで知らせます
+    import os
+
+    from .core.update import URL_ENV, UpdateChecker
+    from .version import __version__
+    net = s["network"]
+    if net is None:
+        # デモモード: Azure には接続しないため、更新の確認のためだけに、設定のプロキシを使うセッションを作ります
+        from .azure.proxy import NetworkManager
+        net = NetworkManager(app.settings, app.location.data_dir)
+        app.settings.on_change(lambda keys: net.reset() if any(k.startswith("network.") for k in keys) else None)
+    s["update"] = UpdateChecker(current=__version__, session=net.session, events=app.events)
+
+    def update_on_startup() -> None:
+        """起動時の確認（app.run が、ローカルWebサーバーとコンソールのログを始めた後に呼びます）。
+        デモモードでは、問い合わせ先を変えた場合（画面の確認）だけ確認します（チュートリアルのたびに接続しないため）。"""
+        if app.settings.get("update.check_on_startup") and (not app.demo or os.environ.get(URL_ENV)):
+            s["update"].start_background()
+    s["update_on_startup"] = update_on_startup

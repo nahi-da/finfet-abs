@@ -314,6 +314,11 @@ async function refreshAuth() {
   }
 }
 
+/** 新しい版のお知らせのポップアップ（2026-12-01）: [Release ページを開く]。 */
+function updatePopupOpt(d) {
+  return { label: '更新', actions: [{ text: 'Release ページを開く', onClick: () => window.open(d.release_url, '_blank', 'noopener') }] };
+}
+
 // ---------------------------------------------------------------- 起動
 
 async function boot() {
@@ -343,7 +348,7 @@ async function boot() {
       activityPopup(d.level || 'info', d.text, here ? undefined : d.url, isSearch ? {
         label: '検索',
         actions: [{ text: '詳細', onClick: () => import('./parts/search-detail.js').then((m) => m.openSearchDetail(d.search_id, { showOpen: !here })) }],
-      } : {});
+      } : d.kind === 'update' ? updatePopupOpt(d) : {});
     }
     // 通知音・Windows の通知・タスクバーの点滅（v1.8.6）。以前の Windows の通知は、設定を見る場所が誤っていて、出ていませんでした
     if (added !== false && fresh) announce(d, ev, app.settings, (url) => navigate(url));
@@ -371,6 +376,11 @@ async function boot() {
   setUiLogLevel(app.settings);
   startUiLog();
   applyLook(app.settings);
+  // 起動時の更新の確認が、画面を開く前に終わっていた場合（2026-12-01）: まだ読んでいなければ、ポップアップでも知らせます
+  const upd = (s.notices || []).find((n) => n.kind === 'update' && n.seq > (s.notices_read_seq || 0));
+  if (upd && app.settings['ui.activity_popups'] !== false && location.pathname !== '/settings') {
+    activityPopup(upd.level || 'info', upd.text, upd.url, updatePopupOpt(upd));
+  }
   refreshAuth();
   events.start(s.events_last);
   // チュートリアル（4.12）: ?tutorial=1 なら、検索のページの入力を空にして始めます
