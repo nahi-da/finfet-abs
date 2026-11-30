@@ -137,13 +137,32 @@ def value_summary(v: dict) -> str:
     return ""
 
 
+def var_display(name: str, v: dict | None) -> str:
+    """変数の画面上の呼び名。表示名があれば「表示名（名前）」、なければ名前。"""
+    label = str((v or {}).get("label") or "").strip()
+    return f"{label}（{name}）" if label and label != name else name
+
+
 def variables_summary(cond: dict) -> str:
     parts = []
     for name, v in (cond.get("variables") or {}).items():
         s = value_summary(v)
         if s:
-            parts.append(f"{name}: {s}")
+            parts.append(f"{var_display(name, v)}: {s}")
     return "   ".join(parts)
+
+
+TYPE_LABELS = {"string": "文字列", "number": "数値", "choice": "選択肢", "datetime": "日時"}
+
+
+def variables_detail(cond: dict | None) -> list[dict]:
+    """変数ごとの名前・表示名・種類・値の要約（ジョブの詳細の「検索条件」などに使います）。"""
+    out = []
+    for name, v in ((cond or {}).get("variables") or {}).items():
+        out.append({"name": name, "label": str(v.get("label") or ""), "display": var_display(name, v),
+                    "type": v.get("type", "string"), "type_label": TYPE_LABELS.get(v.get("type", "string"), ""),
+                    "summary": value_summary(v) or "任意"})
+    return out
 
 
 def check_compile(cond: dict, ctx) -> None:

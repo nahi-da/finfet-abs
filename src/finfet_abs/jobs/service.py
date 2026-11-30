@@ -19,7 +19,7 @@ from typing import Callable
 from ..core import dpapi
 from ..core.clock import SYSTEM_CLOCK, Clock, from_iso, to_iso
 from ..core.errors import AppError, NotFound
-from ..history.condition import targets_summary, value_summary
+from ..history.condition import targets_summary, value_summary, variables_detail
 from ..search.sortkey import sort_key
 from . import paths
 
@@ -252,7 +252,9 @@ class JobService:
                     "SELECT value FROM recent_values WHERE kind='path_template' ORDER BY last_used_at DESC LIMIT 20")],
                 "variables": sorted(paths.variables_of(ctx.get("condition")).keys()),
                 # 保存するパスをブロックで組み立てる画面に使う、変数の種類と日時の単位（v1.5.2）
-                "variable_info": {k: {"kind": v.kind, "units": sorted(v.units)}
+                "variable_info": {k: {"kind": v.kind, "units": sorted(v.units),
+                                      "label": str((((ctx.get("condition") or {}).get("variables") or {}).get(k) or {})
+                                                   .get("label") or "")}
                                   for k, v in sorted(paths.variables_of(ctx.get("condition")).items())},
                 "url_mode": ctx["source"] == "urls"
                 or (ctx["source"] == "rerun" and ctx.get("condition") is None)}
@@ -481,7 +483,7 @@ class JobService:
                 "status_label": STATUS_LABELS.get(row["status"], row["status"]), "queue_order": row["queue_order"],
                 "options": json.loads(row["options_json"]), "counts": counts, "targets_summary": targets,
                 "search_id": row["search_id"], "source_job_id": row["source_job_id"], "condition": cond,
-                "urls_summary": urls, "job_folder": row["job_folder"], "created_at": row["created_at"],
+                "variables_detail": variables_detail(cond), "urls_summary": urls, "job_folder": row["job_folder"], "created_at": row["created_at"],
                 "started_at": row["started_at"], "updated_at": row["updated_at"], "ended_at": row["ended_at"],
                 "last_error": json.loads(row["last_error_json"]) if row["last_error_json"] else None,
                 "unfinished": sum((counts.get("by_status") or {}).get(s, [0, 0])[0] for s in UNFINISHED)}

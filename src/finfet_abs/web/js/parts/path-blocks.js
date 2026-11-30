@@ -51,14 +51,20 @@ export function serialize(tokens) {
   return tokens.map((k) => (k.t === 'sep' ? '/' : k.t === 'ph' ? `{{${k.v}}}` : k.v)).join('');
 }
 
-function describe(tok) {
+/** 変数の呼び名（表示名があれば「表示名（名前）」）。 */
+function varName(name, vars) {
+  const label = ((vars || {})[name] || {}).label;
+  return label && label !== name ? `${label}（${name}）` : name;
+}
+
+function describe(tok, vars) {
   if (tok.t === 'sep') return { cls: 'sep', label: '/', title: 'フォルダーの区切り' };
   if (tok.t === 'text') return { cls: 'text', label: tok.v, title: '文字' };
   const v = tok.v;
   if (v.startsWith('@')) return { cls: 'builtin', label: BUILTIN_LABEL[v] || v, code: `{{${v}}}`, title: `Blob の情報（{{${v}}}）` };
   const [name, fmt] = v.split('=');
-  if (fmt !== undefined) return { cls: 'datetime', label: `${name}: ${DT_LABEL[fmt] || fmt}`, code: `{{${v}}}`, title: `日時の変数（{{${v}}}）` };
-  return { cls: 'var', label: name, code: `{{${v}}}`, title: `検索条件の変数（{{${v}}}）` };
+  if (fmt !== undefined) return { cls: 'datetime', label: `${varName(name, vars)}: ${DT_LABEL[fmt] || fmt}`, code: `{{${v}}}`, title: `日時の変数（{{${v}}}）` };
+  return { cls: 'var', label: varName(name, vars), code: `{{${v}}}`, title: `検索条件の変数（{{${v}}}）` };
 }
 
 /**
@@ -143,7 +149,7 @@ export function pathBlocks(opt) {
       return;
     }
     tokens.forEach((tok, i) => {
-      const d = describe(tok);
+      const d = describe(tok, opt.variables);
       const block = h('span', { class: `pb-block ${d.cls}`, role: 'listitem', tabindex: '0', draggable: 'true', title: `${d.title}（ドラッグで移動、← → で移動、Delete で削除）` });
       if (tok.t === 'text') {
         const t = h('input', { class: 'pb-text', value: tok.v, 'aria-label': '文字', size: Math.max(2, tok.v.length) });
@@ -198,11 +204,11 @@ export function pathBlocks(opt) {
   if (!opt.urlMode) {
     const vars = Object.entries(opt.variables || {});
     const plain = vars.filter(([, v]) => v.kind !== 'datetime');
-    if (plain.length) groups.push(['検索条件の変数', plain.map(([n]) => chip({ t: 'ph', v: n }, n, 'var', `{{${n}}}`))]);
+    if (plain.length) groups.push(['検索条件の変数', plain.map(([n]) => chip({ t: 'ph', v: n }, varName(n, opt.variables), 'var', `{{${n}}}`))]);
     for (const [n, v] of vars.filter(([, x]) => x.kind === 'datetime')) {
       const units = new Set(v.units || []);
       const fmts = DT_FORMATS.filter(([, , need]) => need.every((u) => units.has(u)));
-      if (fmts.length) groups.push([`日時（${n}）`, fmts.map(([f, l]) => chip({ t: 'ph', v: `${n}=${f}` }, l, 'datetime', `{{${n}=${f}}}`))]);
+      if (fmts.length) groups.push([`日時: ${varName(n, opt.variables)}`, fmts.map(([f, l]) => chip({ t: 'ph', v: `${n}=${f}` }, l, 'datetime', `{{${n}=${f}}}`))]);
     }
   }
   groups.push(['区切り・文字', [
