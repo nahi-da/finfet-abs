@@ -7,6 +7,7 @@ import re
 from typing import Callable
 
 from ..core.errors import AppError
+from .oplog import operation
 from .http import Request, Response, error_response, file_response, html_response, json_response, redirect, simple_page
 from .router import Router
 from .security import CSRF_HEADER, INSTANCE_HEADER, SECURITY_HEADERS, UNSAFE_METHODS, Security
@@ -43,16 +44,19 @@ class WsgiApp:
 
     def __call__(self, environ: dict, start_response):
         req = Request(environ)
+        failure: tuple[str, str] | None = None  # 記録するエラー（コード, 文）
         try:
             resp = self.handle(req)
         except AppError as err:
             resp = error_response(err)
+            failure = (err.code, err.message)
         except Exception as exc:  # noqa: BLE001
             if _is_backend_error(exc):
                 # Azure の操作の失敗（3.7）: 文とエラーコード、問い合わせ用の要求 ID を返します（詳細はログ）
                 log.warning("Azure の操作に失敗しました: %s %s: %s（状態 %s、要求 ID %s）", req.method, req.path, exc.code,
                             exc.status, exc.request_id)
                 # 画面の 401・403（本ツールの認証）と区別するため、状態コードは 502 にして、Azure の状態は detail に入れます
+                failure = (exc.code, exc.message)
                 resp = error_response(AppError(exc.code, exc.message, status=502,
                                                detail=f"Azure の状態コード: {exc.status}" if exc.status else "",
                                                extra={"request_id": exc.request_id} if exc.request_id else None))
@@ -62,9 +66,12 @@ class WsgiApp:
                                                status=500))
         for name, value in SECURITY_HEADERS:
             resp.set_header(name, value)
-        if not req.path.startswith("/api/v1/events"):
-            # パスだけを出します（クエリには秘密情報が含まれうるため出しません。3.6.2 の 6）
+        # パスだけを出します（クエリには秘密情報が含まれうるため出しません。3.6.2 の 6）。
+        # 画面のファイル（js・css・アイコン）は、読み込めなかった場合だけ出します
+        is_api = req.path.startswith("/api/")
+        if (is_api or resp.status >= 400) and not req.path.startswith("/api/v1/events") and req.path != "/api/v1/client-log":
             log.debug("%s %s %s", req.method, req.path, resp.status)
+            self._log_operation(req, resp, failure)
         start_response(resp.status_line(), resp.headers)
         if req.method == "HEAD":
             return [b""]
@@ -72,6 +79,22 @@ class WsgiApp:
         if isinstance(body, (bytes, bytearray)):
             return [bytes(body)]
         return body
+
+    @staticmethod
+    def _log_operation(req: Request, resp: Response, failure: tuple[str, str] | None) -> None:
+        """画面の操作と、受け付けなかった要求を記録します（2026-11-30。操作の原因を追えるように）。"""
+        if not req.path.startswith("/api/"):
+            return
+        op = operation(req.method, req.path)
+        if failure is not None:
+            what = f"「{op}」" if op else f"{req.method} {req.path} "
+            code, message = failure
+            if resp.status == 401:
+                log.debug("%sを受け付けませんでした（%s %s: %s）", what, resp.status, code, message)
+            elif resp.status < 500:  # 500 以上（Azure の操作の失敗・内部エラー）は、上で記録済みです
+                log.info("%sを受け付けませんでした（%s %s: %s）", what, resp.status, code, message)
+        elif op is not None and resp.status < 400:
+            log.info("操作: %s", op)
 
     # ------------------------------------------------------------ 振り分け
 

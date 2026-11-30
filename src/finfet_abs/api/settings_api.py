@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import logging
+
 from ..core.errors import bad_request
 from ..core.settings import SCHEMA
 from ..server.http import Request, json_response
+
+log = logging.getLogger(__name__)
 
 
 def _schema() -> list[dict]:
@@ -36,6 +40,9 @@ def register(router, app) -> None:
         if not isinstance(changes, dict):
             raise bad_request("changes を指定してください。")
         changed = app.settings.update(changes)
+        if changed:
+            # 値は出しません（プロキシのパスワードなどを含むため）。項目の名前だけを記録します
+            log.info("設定を変更しました: %s", "、".join(changed))
         return json_response({"values": app.settings.public(), "changed": changed})
 
     @router.post("/api/v1/settings/reset")
