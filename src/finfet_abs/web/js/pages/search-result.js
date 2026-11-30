@@ -73,7 +73,9 @@ export async function render(ctx) {
     h('div', { class: 'summary-line cond-line' }, h('span', { text: info.targets_summary }), h('span', { class: 'mono ellipsis', title: info.condition.path_pattern, text: info.condition.path_pattern }), h('span', { class: 'muted', text: info.variables_summary })),
   );
   const progress = h('section', { class: 'part progress-sec' });
-  root.append(progress);
+  // 一覧の保存（2026-11-30）: 保存した一覧を使ったことと [最新の情報で検索し直す]、保存するかの確認
+  const storeBox = h('div', { class: 'store-box' });
+  root.append(progress, storeBox);
   let expanded = false;
 
   // 検索中は、表を薄くして操作できなくします（v1.5.0。依頼者の意見: 取得中であることをわかりやすく）
@@ -142,6 +144,50 @@ export async function render(ctx) {
     }
   }
   drawProgress(info);
+
+  async function researchFresh() {
+    try {
+      const r = await api.post('/api/v1/searches', { condition: info.condition, refresh: true });
+      ctx.navigate(`/searches/${r.search_id}`);
+    } catch (e) { toastError(e); }
+  }
+
+  function drawStore() {
+    clear(storeBox);
+    if (info.status === 'running') return;
+    const ts = info.targets || [];
+    const used = ts.filter((t) => t.listing && t.listing.stored_at);
+    if (used.length) {
+      const oldest = used.map((t) => t.listing.stored_at).sort()[0];
+      const ranges = used.reduce((a, t) => a + (t.listing.stored_ranges || 0), 0);
+      const days = Math.floor((Date.now() - Date.parse(oldest)) / 86400000);
+      const box = h('div', { class: 'notice store-used' },
+        h('div', { class: 'line' },
+          h('span', { text: `保存した一覧を使いました（${dateShort(oldest)} 時点・範囲 ${num(ranges)} 個${used.length < ts.length || ts.length > 1 ? `・接続先 ${num(used.length)} 件` : ''}）。保存の後に追加・変更された Blob は、結果に含まれません。` }),
+          h('span.push'), button('最新の情報で検索し直す', () => researchFresh(), { title: '保存した一覧を使わずに、Blob の一覧を Azure から取得して、同じ条件で検索し直します' })));
+      if (days >= Number(info.store_tier_days || 7)) {
+        box.append(h('div', { class: 'warn', text: `保存した一覧は ${num(days)} 日前のものです。ライフサイクル管理などで、層が変わっている可能性があります（ジョブでは、実行するときに最新の層を確かめます）。` }));
+      }
+      storeBox.append(box);
+    }
+    const savable = ts.reduce((a, t) => a + ((t.listing && t.listing.savable) || 0), 0);
+    if (info.listing_store === 'ask' && savable) {
+      const decide = async (save) => {
+        try {
+          const r = await api.post(`/api/v1/searches/${sid}/listing-store`, { save });
+          info.listing_store = r.mode;
+          toast(save ? `一覧を保存しました（${num(r.saved)} 件）。次からの検索で使います` : '一覧は保存しません。設定の「一覧の保存」で変えられます');
+          drawStore();
+        } catch (e) { toastError(e); }
+      };
+      storeBox.append(h('div', { class: 'notice store-ask', role: 'group', 'aria-label': '一覧の保存' },
+        h('p', null, h('strong', { text: '取得した Blob の一覧を保存して、次からの検索に使いますか？' })),
+        h('p', { text: `この検索で取得した一覧のうち、期間が終わった範囲（${num(savable)} 件）を、ディスクに保存できます。次からの検索では、保存した範囲を Azure から取得しないため、速く終わります。` }),
+        h('p', { class: 'muted', text: `期間が終わった範囲は、パスパターンの日時で判断します（期間が終わってから ${num(info.store_margin_hours ?? 48)} 時間を過ぎた範囲。設定で変えられます）。保存の後に追加・変更された Blob は、[最新の情報で検索し直す] を使うまで、結果に含まれません。選んだ内容は、設定の「一覧の保存」で変えられます。` }),
+        h('div', { class: 'line' }, h('span.push'), button('保存しない', () => decide(false)), button('保存する', () => decide(true), { primary: true }))));
+    }
+  }
+  drawStore();
 
   // ---------------------------------------------------------------- 絞り込み
   const kw = textInput(f.q, { width: 'w-short', placeholder: 'キーワード', 'aria-label': 'キーワード' });
@@ -335,6 +381,7 @@ export async function render(ctx) {
     try {
       info = await api.get(`/api/v1/searches/${sid}`);
       drawProgress(info);
+      drawStore();
       await refreshRows();
     } catch { /* 次の更新で */ }
   }

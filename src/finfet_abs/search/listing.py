@@ -241,16 +241,28 @@ class ListingView:
         self.saved = 0  # 保存した件数
         self.savable = 0  # 保存できる件数（mode が ask のとき）
         self.pending: list[tuple] = []  # 保存できる範囲（key, prefix, items, 取得の時刻）。mode が ask のとき
+        self.requested: set[str] = set()  # 保持・保存になかった prefix（Blob のない範囲も保存するため）
+        self.samples: list[str] = []  # Blob 名の見本（Blob のない範囲の日時を求めるため）
+
+    def _sample(self, items: list[BlobInfo]) -> None:
+        if len(self.samples) < 20:
+            for b in items[:: max(1, len(items) // 5)][:5]:
+                self.samples.append(b.name)
 
     def lookup(self, key: tuple, prefix: str) -> list[BlobInfo] | None:
         hit = self.shared.lookup(key + self.extra, prefix)
         if hit is not None:
             with self._lock:
                 self.reused_at = hit[1] if self.reused_at is None else min(self.reused_at, hit[1])
+                self._sample(hit[0])
             return hit[0]
         if self.store is None or not self.use_store or self.mode != "save":
+            with self._lock:
+                self.requested.add(prefix)
             return None
         if self.store.find(key + self.extra, prefix) is None:
+            with self._lock:
+                self.requested.add(prefix)
             return None
         with self._lock:
             if not self.verified and self.verify is not None:
@@ -262,22 +274,31 @@ class ListingView:
         with self._lock:
             self.stored_at = got[1] if self.stored_at is None else min(self.stored_at, got[1])
             self.stored_ranges += 1
+            self._sample(got[0])
         return got[0]
 
     def put(self, key: tuple, prefix: str, items: list[BlobInfo], upper: str | None = None) -> None:
         self.shared.put(key + self.extra, prefix, items, upper)
-        if upper is not None or self.store is None or self.cutter is None or self.mode == "off" or not items:
+        if upper is not None or self.store is None or self.cutter is None or self.mode == "off":
             return
         now = self.now()
-        ranges = self.cutter.plan(prefix, items, now)
+        with self._lock:
+            self._sample(items)
+            samples = list(self.samples)
+            wanted = [p for p in self.requested if p.startswith(prefix)]
+        ranges = self.cutter.plan(prefix, items, now) if items else []
+        ordered = sorted_items(items)
+        # Blob のない範囲（検索で求めた prefix のうち、Blob が 1 件もないもの）も、期間が終わっていれば 0 件として保存します
+        for p in sorted(wanted):
+            if any(p.startswith(r) for r in ranges) or prefix_range(ordered, p):
+                continue
+            if self.cutter.closed_prefix(p, samples, now):
+                ranges.append(p)
         if not ranges:
             return
-        ordered = sorted_items(items)
         ts = now.timestamp()
         for r in ranges:
             sub = ordered if r == prefix else prefix_range(ordered, r)
-            if not sub:
-                continue
             if self.mode == "save":
                 try:
                     self.store.save(key + self.extra, r, sub, ts, self.max_bytes)

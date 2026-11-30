@@ -163,6 +163,22 @@ class Cutter:
     def closed(self, period_end: datetime, fetched: datetime) -> bool:
         return period_end.replace(tzinfo=timezone.utc) + TZ_SLACK + self.margin <= fetched
 
+    def closed_prefix(self, prefix: str, samples: list[str], fetched: datetime) -> bool:
+        """Blob のない範囲 prefix の期間が終わっているか（Blob が 1 件もない日なども、0 件として保存するため）。
+
+        同じ形の Blob 名（samples）の先頭を prefix に置き換えた名前がパスパターンに一致すれば、その日時で判断します。
+        """
+        for name in samples:
+            for ln, _pe in reversed(self.cuts(name)):
+                if ln > len(prefix):
+                    continue
+                cand = prefix[:ln] + name[ln:]
+                for ln2, pe2 in self.cuts(cand):
+                    if ln2 == ln:
+                        return self.closed(pe2, fetched)
+                break
+        return False
+
     def plan(self, prefix: str, items: list[BlobInfo], fetched: datetime) -> list[str]:
         """最後まで取得した範囲 prefix の一覧のうち、保存する範囲（prefix）。"""
         found: set[str] = set()

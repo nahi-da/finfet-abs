@@ -325,7 +325,8 @@ class SearchService:
             self._set_target(run, no, status="error", error={"message": exc.issues[0].message})
             return
         try:
-            narrowed = self._narrow(pattern, cond, fixed, backend, target, stats)
+            # 必要な prefix がすべて、保持・保存した一覧にあれば、階層をたどりません（要求を増やさないため。2026-11-30）
+            narrowed = None if self._all_held(run, t, account, target, compiled.prefixes) else                 self._narrow(pattern, cond, fixed, backend, target, stats)
         except BackendError as exc:
             self._set_target(run, no, status="error", error=self._err(exc))
             return
@@ -336,7 +337,16 @@ class SearchService:
             self._set_target(run, no, status="completed", error=miss_note(narrowed))
             return
         if narrowed:
-            compiled.prefixes = narrowed
+            # 一覧を保存する設定では、階層をたどって外れた prefix（Blob のない日など）も取得し、0 件として保存します。
+            # 次からの検索で、保存だけで足りるようにし、階層をたどる要求を省くためです（2026-11-30）
+            extra = []
+            if self.store_mode() != "off" and not run.refresh:
+                from .listing import normalize
+                orig = normalize(compiled.prefixes or [""])
+                extra = [p for p in orig if p and not any(n.startswith(p) or p.startswith(n) for n in narrowed)]
+                if len(extra) > self.ctx().max_prefixes:
+                    extra = []
+            compiled.prefixes = narrowed + extra
         hns = False
         if self.settings.get("search.exclude_adls_directories"):
             key = (account.account, account.endpoint_suffix)
@@ -544,6 +554,16 @@ class SearchService:
                            use_store=not run.refresh, verify=verify, now=self.clock.now,
                            max_bytes=int(self.settings.get("listing.store_max_mb")) * 1024 * 1024,
                            max_pending=int(self.settings.get("listing.max_items")))
+
+    def _all_held(self, run: SearchRun, t: dict, account: AccountRef, target: ContainerRef, prefixes: list[str]) -> bool:
+        """prefix がすべて、保持した一覧か保存した一覧に含まれるか（保存した一覧を使う設定のとき）。"""
+        if self.store is None or run.refresh or self.store_mode() != "save" or not self.listing.enabled:
+            return False
+        hns = self._hns.get((account.account, account.endpoint_suffix), False)             if self.settings.get("search.exclude_adls_directories") else False
+        key = target.key + self.listing_extra(t, hns)
+        from .listing import normalize
+        return all(self.listing.lookup(key, p) is not None or self.store.find(key, p) is not None
+                   for p in normalize(prefixes or [""]))
 
     def _record_view(self, run: SearchRun, no: int, view: ListingView, status: str) -> None:
         """接続先の、保存した一覧の使い方を記録します（検索結果の画面に表示します）。run.lock の中で呼びます。"""

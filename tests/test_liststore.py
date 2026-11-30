@@ -149,6 +149,22 @@ class SearchStoreTest(SearchTestBase):
         self.assertEqual(self.wait_done(sid4)["matched_count"], 9 * 3)
         self.assertNotIn("stored_at", self.targets(sid4)[0])
 
+    def test_empty_days_saved(self) -> None:
+        """Blob が 1 件もない日も、期間が終わっていれば 0 件として保存し、次からは取得しません。"""
+        self.settings.update({"listing.store": "save"})
+        self.be.add_blobs("stexample01", "c8", [b(f"y=2026/m=10/d={d:02d}/h0.json") for d in range(10, 21) if d not in (13, 14)])
+        c = dcond("2026-10-10", "2026-10-20")
+        c["targets"] = [target("c8")]
+        # 1 日ずつの prefix で取得します（まとめて取得しない）
+        self.settings.update({"search.merge_trial_pages": 1, "search.page_size": 1})
+        sid = self.svc.start(c)
+        self.assertEqual(self.wait_done(sid)["matched_count"], 9)
+        self.forget_memory()
+        n = self.lists()
+        sid2 = self.svc.start(c)
+        self.assertEqual(self.wait_done(sid2)["matched_count"], 9)
+        self.assertEqual(self.lists() - n, 1)
+
     def test_ask_then_save(self) -> None:
         sid = self.svc.start(dcond("2026-10-01", "2026-10-31"))
         self.wait_done(sid)

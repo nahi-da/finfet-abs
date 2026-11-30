@@ -759,7 +759,8 @@ def register(router, app) -> None:
                 "targets_summary": targets_summary(cond), "variables_summary": variables_summary(cond), "targets": targets,
                 "tier_counts": json.loads(r["tier_counts_json"]) if r["tier_counts_json"] else {},
                 "max_results": app.settings.get("search.max_results"),
-                "listing_store": s["search"].store_mode(), "store_tier_days": app.settings.get("listing.store_tier_days")}
+                "listing_store": s["search"].store_mode(), "store_tier_days": app.settings.get("listing.store_tier_days"),
+                "store_margin_hours": app.settings.get("listing.store_margin_hours")}
 
     @router.get("/api/v1/searches/{sid}")
     def get_search(req: Request):
