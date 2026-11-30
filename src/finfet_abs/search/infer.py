@@ -28,10 +28,14 @@ _COMPACT = {8: ("YYYYMMDD", "%Y%m%d"), 10: ("YYYYMMDDhh", "%Y%m%d%H"), 12: ("YYY
 _UNIT_OF = {"YYYY": "Y", "MM": "M", "DD": "D", "hh": "h", "mm": "m", "ss": "s"}
 _ORDER = "YMDhms"
 MAX_CHOICES = 4
-#: 項目を選択肢の変数にする、値の種類の上限
+#: 項目を選択肢の変数にする、値の種類の上限（値が繰り返し現れない場合）
 MAX_SEG_CHOICES = 100
-#: 数字だけの項目を選択肢の変数にする、値の種類の上限（多ければ \d の形にします）
+#: 数字だけの項目を選択肢の変数にする、値の種類の上限（値が繰り返し現れない場合。多ければ \d の形にします）
 MAX_DIGIT_CHOICES = 20
+#: 繰り返し現れる値（店舗コード・ホスト名・利用者 ID など）を選択肢の変数にする、値の種類の上限（2026-11-30）
+MAX_REPEAT_CHOICES = 1000
+#: 繰り返し現れる値と見なす、2 回以上現れる値の割合
+REPEAT_SHARE = 0.8
 MAX_CANDIDATES = 30
 
 
@@ -93,6 +97,12 @@ def _mark_dates(toks: list[Tok]) -> None:
         if len(n) in _COMPACT and _valid(n, _COMPACT[len(n)][1]):
             assign(tok, _COMPACT[len(n)][0])
             continue
+        if prev_word is None and _word_follows(toks, i):
+            continue  # 英字が直後に続く数字（GUID の 12ab… など）は、キーのない日時と見なしません（2026-11-30）
+        if len(n) == 6 and not last_unit and prev_word is None and 1970 <= int(n[:4]) <= 2100 and 1 <= int(n[4:]) <= 12:
+            # 年月（202611）。日時より後の 6 桁は、時分秒の場合があるため見なしません（2026-11-30）
+            assign(tok, "YYYYMM")
+            continue
         if len(n) == 4 and 1970 <= int(n) <= 2100 and (prev_word in (None, "y", "year")):
             # すでに日時がある後の、キーのない 4 桁（api_20261130_2049.log の 2049 など）は、月が続く場合だけ年にします
             # （連番などを年と見なすと、名前ごとに形が変わり、候補が割れるため。2026-11-30 の Issue #86）
@@ -116,6 +126,11 @@ def _mark_dates(toks: list[Tok]) -> None:
             fmt = {"M": "MM", "D": "DD", "h": "hh", "m": "mm", "s": "ss"}[nxt]
             if _in_range(fmt, v) and _near_previous_date(toks, i):
                 assign(tok, fmt)
+
+
+def _word_follows(toks: list[Tok], i: int) -> bool:
+    """toks[i] の直後に、区切りなしで英字が続くか。"""
+    return i + 1 < len(toks) and toks[i + 1].kind == "word"
 
 
 def _month_follows(toks: list[Tok], i: int) -> bool:
@@ -202,7 +217,7 @@ def _seg_key(parts: list[tuple], last: bool) -> tuple:
 class FieldStat:
     """項目（日時・区切り以外の部分）の値の集計。"""
     values: dict[str, int] = field(default_factory=dict)
-    overflow: bool = False  # 値の種類が MAX_SEG_CHOICES を超えた
+    overflow: bool = False  # 値の種類が MAX_REPEAT_CHOICES を超えた
     shapes: set = field(default_factory=set)  # 英字・数字の並びの形（2 種類まで）
     tokvals: list[set] = field(default_factory=list)  # 最初の形のときの並びごとの値
     prefix: str | None = None  # すべての値に共通の先頭
@@ -213,7 +228,7 @@ class FieldStat:
     def add(self, text: str) -> None:
         if not self.overflow:
             self.values[text] = self.values.get(text, 0) + 1
-            if len(self.values) > MAX_SEG_CHOICES:
+            if len(self.values) > MAX_REPEAT_CHOICES:
                 self.overflow = True
         self.prefix = text if self.prefix is None else _common_prefix(self.prefix, text)
         self.suffix = text if self.suffix is None else _common_suffix(self.suffix, text)
@@ -229,6 +244,18 @@ class FieldStat:
             for i, r in enumerate(runs):
                 if len(self.tokvals[i]) <= MAX_CHOICES + 1:
                     self.tokvals[i].add(r)
+
+    def repeated(self) -> bool:
+        """値の多くが、2 回以上現れるか（店舗コード・ホスト名など。連番・GUID のように名前ごとに違う値ではない）。"""
+        if self.overflow or not self.values:
+            return False
+        return sum(1 for n in self.values.values() if n >= 2) >= REPEAT_SHARE * len(self.values)
+
+    def as_choice(self) -> bool:
+        """選択肢の変数にするか（2026-11-30: 検索で値を選べるように、繰り返し現れる値は、種類が多くても選択肢にします）。"""
+        if self.overflow:
+            return False
+        return len(self.values) <= (MAX_DIGIT_CHOICES if self.digits else MAX_SEG_CHOICES) or self.repeated()
 
     def merge(self, other: "FieldStat") -> None:
         """ほかのグループの同じ位置の集計を合わせます（似た形の候補をまとめるとき）。"""
@@ -374,7 +401,7 @@ def _tail_texts(keys: tuple, stats: list) -> set[str] | None:
     for k, s in zip(keys, stats):
         if k.startswith("L:"):
             vals = [k[2:]]
-        elif s is None or s.overflow or (s.digits and len(s.values) > MAX_DIGIT_CHOICES):
+        elif s is None or not s.as_choice():
             return None  # 値が分からない・連番（数字だけで種類が多い）の項目は、選択肢にしません
         else:
             vals = list(s.values)
@@ -519,13 +546,13 @@ def _pattern_of(g: Group) -> tuple[str, dict]:
                     prev_lit = vals[0]
                 continue
             seg_lit = None
-            if s.digits and (s.overflow or len(vals) > MAX_DIGIT_CHOICES):
-                # 数字だけの項目で、値の種類が多いもの（連番など）は \d の形にします
+            if s.digits and not s.as_choice():
+                # 数字だけの項目で、名前ごとに違う値（連番など）は \d の形にします
                 lens = {len(v) for v in vals}
                 out.append(f"\\d{{{lens.pop()}}}" if len(lens) == 1 and not s.overflow else "\\d+")
                 continue
-            if not s.overflow:
-                # 値の種類が少ない項目は、項目の全体を選択肢の変数にします（名前の途中の違う部分だけを選択肢にしません）。
+            if s.as_choice():
+                # 値の種類が少ない項目・繰り返し現れる値の項目は、項目の全体を選択肢の変数にします（名前の途中の違う部分だけを選択肢にしません）。
                 # 共通の先頭が「vm=」の形なら、その部分は文字として残し、変数の名前にします
                 pre = _cut_key(s.prefix or "")
                 core = [v[len(pre):] for v in vals]
