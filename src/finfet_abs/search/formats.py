@@ -109,12 +109,17 @@ def build(fid: str, inputs: dict) -> dict:
         for name, d in defs.items():
             if d.get("container_only"):
                 variables.pop(d.get("var", name), None)
+    # 日時の既定値は、形式ごとに変えられます（月ごとのフォルダーなら今月など）。変数の表示名は var_labels で付けます
+    dt_default = f.get("datetime_default") or {"mode": "relative", "kind": "today"}
+    labels = f.get("var_labels") or {}
     for name, fmt, _pos in _vars_in(path):
         if fmt is not None:
             variables.setdefault(name, {"type": "datetime", "path_timezone": f.get("path_timezone", "utc"),
-                                        "value": {"mode": "relative", "kind": "today"}})
+                                        "value": dict(dt_default)})
         else:
             variables.setdefault(name, {"type": "string", "value": {"mode": "any"}})
+        if name in labels and "label" not in variables[name]:
+            variables[name]["label"] = labels[name]
     return {"format_id": fid, "name": f["name"], "container": container, "path_pattern": path,
             "variables": variables, "notes": f.get("notes", []), "verified": f.get("verified", False)}
 

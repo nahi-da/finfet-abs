@@ -313,6 +313,28 @@ class FormatsTest(unittest.TestCase):
                                             for i in f.get("inputs", [])})
             compile_path(built["path_pattern"], built["variables"], input_timezone="utc", ctx=CTX)
 
+    def test_new_formats_2026_11_30(self) -> None:
+        """Issue #84 で追加した形式: コンテナー名からの判定・形式ごとの日時の既定値・変数の表示名。"""
+        self.assertEqual(formats.suggest("insights-logs-advancedhunting-deviceevents")["id"], "defender-xdr-streaming")
+        self.assertEqual(formats.suggest("insights-logs-appservicehttplogs")["id"], "resource-logs")
+        self.assertEqual(formats.suggest("insights-operational-logs")["id"], "activity-logs-legacy")
+        self.assertEqual(formats.suggest("network-watcher-logs")["id"], "packet-capture")
+        self.assertEqual(formats.suggest("bootdiagnostics-vmexample-0a1b2c3d-0000-0000-0000-000000000000")["id"], "boot-diagnostics")
+        self.assertEqual(formats.suggest_inputs("defender-xdr-streaming", "insights-logs-advancedhunting-deviceevents"),
+                         {"table": "deviceevents"})
+        b = formats.build("cost-exports", {"directory": "cost/monthly", "export": "actual"})
+        self.assertEqual(b["variables"]["dt"]["value"], {"mode": "relative", "kind": "this_month"})
+        self.assertTrue(b["path_pattern"].startswith("cost/monthly/actual/"))
+        b = formats.build("resource-logs", {"category": "AppServiceHTTPLogs", "rtype": "web-slot"})
+        self.assertEqual(b["variables"]["slot"]["label"], "デプロイスロット")
+        b = formats.build("boot-diagnostics", {"vm": "vm-example", "file": "both"})
+        c = compile_path(b["path_pattern"], b["variables"], input_timezone="utc", ctx=CTX)
+        for n in ("vm-example.0a1b2c3d-0000-0000-0000-000000000000.serialconsole.log",
+                  "vm-example.0a1b2c3d-0000-0000-0000-000000000000.screenshot.bmp"):
+            self.assertIsNotNone(c.match(n), n)
+        groups = list(dict.fromkeys(f["group"] for f in formats.load()))
+        self.assertEqual(len(groups), len(set(groups)), "同じグループの形式は並べて置きます")
+
     def test_case_insensitive_resource_id(self) -> None:
         b = formats.build("resource-logs", {"category": "StorageRead", "sub": "00000000-0000-0000-0000-00000000000a",
                                             "rg": "rg-x", "resource": "stexample01"})
