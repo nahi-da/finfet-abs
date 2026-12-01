@@ -40,6 +40,17 @@ _READY_TIERS = ("Hot", "Cool", "Cold", "Premium")
 #: 認証が使えないことを表すエラー（3.1.9・3.3.9）
 SIGNIN_CODES = ("NOT_SIGNED_IN", "INTERACTION_REQUIRED")
 CREDENTIAL_CODES = ("NO_CREDENTIAL",)
+#: 完了の確認のきっかけ（ログの表記）
+CHECK_REASONS = {"startup": "起動時の確認", "manual": "今すぐ確認", "scheduled": "確認の時刻"}
+
+
+def _tally_text(t: dict[str, int]) -> str:
+    parts = [f"完了 {t['done']:,} 件", f"リハイドレート中 {t['pending']:,} 件"]
+    if t.get("error"):
+        parts.append(f"エラー {t['error']:,} 件")
+    if t.get("unknown"):
+        parts.append(f"確認できない {t['unknown']:,} 件")
+    return "・".join(parts)
 
 
 class JobLog:
@@ -142,6 +153,16 @@ class JobEngine:
         #: 呼び出したときの認証の決め方（3.1.9）。保存した認証情報が削除されたときの探し直しに使います
         self.resolve_auth = resolve_auth
         self._startup_poll = False
+        #: 完了の確認（3.3.9）の状態。ジョブ ID → {"state": "waiting" | "running", "done", "total", "reason", "started_at"}。
+        #: 確認は専用のスレッドで行い、画面に進捗を出します（Issue #100: 起動時の確認が、画面にもログにも出ていませんでした）
+        self._checks: dict[str, dict] = {}
+        #: [今すぐ確認] などで受け付けた確認。ジョブ ID → 理由
+        self._check_requests: dict[str, str] = {}
+        self._check_lock = threading.Lock()
+        self._check_wake = threading.Event()
+        self._poll_thread: threading.Thread | None = None
+        #: 起動時の確認を始めるまでの秒数。画面が開いてから始め、進捗とお知らせが画面に届くようにします（Issue #100）
+        self.startup_check_delay = 3.0
         self.speed = Speed()
         self.md5_lock = threading.Lock()
         self._runners: dict[str, JobRunner] = {}
@@ -164,10 +185,14 @@ class JobEngine:
         if self._thread is None:
             self._thread = threading.Thread(target=self._loop, name="job-scheduler", daemon=True)
             self._thread.start()
+        if self._poll_thread is None:
+            self._poll_thread = threading.Thread(target=self._poll_loop, name="rehydrate-check", daemon=True)
+            self._poll_thread.start()
 
     def stop(self, timeout: float = 10) -> None:
         self._stop.set()
         self._wake.set()
+        self._check_wake.set()
         with self._lock:
             runners = list(self._runners.values())
         for r in runners:
@@ -176,6 +201,8 @@ class JobEngine:
             r.join(timeout)
         if self._thread is not None:
             self._thread.join(timeout)
+        if self._poll_thread is not None:
+            self._poll_thread.join(timeout)
 
     def wake(self) -> None:
         self._wake.set()
@@ -275,15 +302,6 @@ class JobEngine:
             try:
                 self.schedule()
                 self.heartbeat()
-                if self._startup_poll:
-                    self._startup_poll = False
-                    self._last_poll = time.monotonic()
-                    n = self.poll(force=True)
-                    if n:
-                        log.info("起動時にリハイドレートの完了を確認しました（%s 件）", n)
-                elif time.monotonic() - self._last_poll >= (15 if self.time_scale() <= 1 else 5):
-                    self._last_poll = time.monotonic()
-                    self.poll()
                 self.update_sleep()
             except Exception:  # noqa: BLE001
                 log.exception("ジョブのスケジューラーでエラーが発生しました")
@@ -292,6 +310,50 @@ class JobEngine:
         if self.sleep_prevented:
             self.sleep_prevented = False
             self.set_sleep_state(False)
+
+    def _poll_loop(self) -> None:
+        """完了の確認（3.3.9）のスレッド。確認に時間がかかっても、ジョブの割り当て（スケジューラー）を止めません。"""
+        if self._startup_poll:
+            self._startup_poll = False
+            if not self._check_requests:
+                self._stop.wait(self.startup_check_delay)
+            with self._check_lock:
+                self._check_requests.setdefault("*", "startup")
+        while not self._stop.is_set():
+            try:
+                with self._check_lock:
+                    req = next(iter(self._check_requests.items()), None)
+                    if req:
+                        del self._check_requests[req[0]]
+                if req:
+                    self._last_poll = time.monotonic()
+                    self.poll(None if req[0] == "*" else req[0], force=True, reason=req[1])
+                    continue
+                if time.monotonic() - self._last_poll >= (15 if self.time_scale() <= 1 else 5):
+                    self._last_poll = time.monotonic()
+                    self.poll()
+            except Exception:  # noqa: BLE001
+                log.exception("リハイドレートの完了の確認でエラーが発生しました")
+            self._check_wake.wait(1.0)
+            self._check_wake.clear()
+
+    def checking(self, job_id: str) -> dict | None:
+        """完了の確認の状態（画面の表示用）。確認していなければ None。"""
+        with self._check_lock:
+            st = self._checks.get(job_id)
+            return dict(st) if st else None
+
+    def checking_ids(self) -> set[str]:
+        with self._check_lock:
+            return set(self._checks)
+
+    def _publish_check(self, job_id: str, now: bool = False) -> None:
+        st = self.checking(job_id)
+        data = {"id": job_id, "checking": st}
+        if now:
+            self.events.publish("job.checking", data)
+        else:
+            self.events.publish_coalesced("job.checking", job_id, data)
 
     def wants_no_sleep(self) -> bool:
         """ダウンロード中（実行中のジョブがある）、または設定でリハイドレート待ちの間も、スリープしないか。"""
@@ -372,8 +434,11 @@ class JobEngine:
         key = f"rehydrate.poll_first_minutes.{p}" if first else f"rehydrate.poll_interval_minutes.{p}"
         return timedelta(minutes=int(self.settings.get(key)) / max(1.0, float(self.time_scale())))
 
-    def poll(self, job_id: str | None = None, force: bool = False) -> int:
-        """完了の確認の時刻が来たリハイドレート中の Blob を確かめます。戻り値は確かめた件数。"""
+    def poll(self, job_id: str | None = None, force: bool = False, reason: str = "scheduled") -> int:
+        """完了の確認の時刻が来たリハイドレート中の Blob を確かめます。戻り値は確かめた件数。
+
+        reason は確認のきっかけ（startup: 起動時、manual: [今すぐ確認]、scheduled: 確認の時刻）。
+        確認の間は、ジョブごとの進捗を画面に出し（job.checking）、開始・終了をログとジョブのログに書きます（Issue #100）。"""
         now = self.clock.now()
         sql = ("SELECT i.* FROM job_items i JOIN jobs j ON j.id=i.job_id WHERE i.status='rehydrating' AND "
                "j.status NOT IN ('paused','held','completed','completed_with_errors','cancelled')")
@@ -386,50 +451,117 @@ class JobEngine:
             params.append(job_id)
         rows = self.db.query(sql, params)
         if not rows:
+            if job_id:
+                with self._check_lock:
+                    had = self._checks.pop(job_id, None)
+                if had:
+                    self._publish_check(job_id, now=True)
+            if reason != "scheduled":
+                log.info("リハイドレートの完了の確認: 確認する Blob はありません（%s）", CHECK_REASONS.get(reason, reason))
             return 0
+        label = CHECK_REASONS.get(reason, reason)
+        per_job: dict[str, int] = {}
+        for r in rows:
+            per_job[r["job_id"]] = per_job.get(r["job_id"], 0) + 1
+        started = to_iso(now)
+        with self._check_lock:
+            for jid, n in per_job.items():
+                self._checks[jid] = {"state": "running", "done": 0, "total": n, "reason": reason, "started_at": started}
+        for jid, n in per_job.items():
+            self._publish_check(jid, now=True)
+            JobLog(self.logs_dir, jid, self.clock).write("INFO", f"リハイドレートの完了の確認を開始しました（{label}。Blob {n:,} 件）")
+        t0 = time.monotonic()
+        log.info("リハイドレートの完了の確認を開始しました（%s。ジョブ %s 個・Blob %s 件）", label, len(per_job), f"{len(rows):,}")
+        # 起動時の確認は、お知らせにも出します（Issue #100: 確認していることが、画面のどこにも出ていませんでした）
+        where_url = f"/jobs/{next(iter(per_job))}" if len(per_job) == 1 else "/jobs"
+        if reason == "startup":
+            self.notify("info", f"リハイドレート待ちのジョブ {len(per_job)} 個の完了を確認しています（Blob {len(rows):,} 件）",
+                        url=where_url)
         groups: dict[tuple, list] = {}
         for r in rows:
             key = (r["storage_account"], r["endpoint_suffix"], r["container"], r["auth_kind"], r["credential_id"],
                    r["secret_id"], r["tenant_id"], r["account"])
             groups.setdefault(key, []).append(r)
-        jobs_touched: set[str] = set()
-        backend = self.backend()
-        for items in groups.values():
-            infos, errors = fetch_infos(backend, self.limits, items)
-            auth_errs = {errors[r["id"]] for r in items if r["id"] in errors and errors[r["id"]][0] in SIGNIN_CODES + CREDENTIAL_CODES}
-            if auth_errs:
-                if any(c in CREDENTIAL_CODES for c, _m in auth_errs) and self.reauth(items):
-                    continue  # 次の確認で、新しい認証情報で確かめます
-                for jid in {r["job_id"] for r in items}:
-                    code, msg = sorted(auth_errs)[0]
-                    self.auth_problem(jid, code, msg, items[0]["account"])
-            else:
-                for jid in {r["job_id"] for r in items}:
-                    self.clear_auth_problem(jid)
-            updates = []
-            for r in items:
-                jobs_touched.add(r["job_id"])
-                if r["id"] in errors:
-                    code, msg = errors[r["id"]]
-                    if code == "BlobNotFound":
-                        updates.append(("error", r, {"error_code": code, "error_message": msg}))
-                    else:
-                        updates.append(("recheck", r, {}))
-                        JobLog(self.logs_dir, r["job_id"], self.clock).write("WARN", f"完了の確認に失敗しました: {msg}",
-                                                                           r["blob_name"])
-                    continue
-                info = infos[r["id"]]
-                if info.archive_status and info.archive_status.startswith("rehydrate-pending"):
-                    updates.append(("recheck", r, {}))
-                elif info.tier == "Archive":
-                    updates.append(("error", r, {"error_code": "RehydrationLost",
-                                                 "error_message": "リハイドレートが実行されていません。再要求してください。"}))
+        tally = {"done": 0, "pending": 0, "error": 0, "unknown": 0}
+        job_tally: dict[str, dict[str, int]] = {jid: {"done": 0, "pending": 0, "error": 0, "unknown": 0} for jid in per_job}
+        progress_lock = threading.Lock()
+
+        def progress(done_rows: list) -> None:
+            with progress_lock, self._check_lock:
+                touched = set()
+                for r in done_rows:
+                    st = self._checks.get(r["job_id"])
+                    if st is not None:
+                        st["done"] = min(st["total"], st["done"] + 1)
+                        touched.add(r["job_id"])
+            for jid in touched:
+                self._publish_check(jid)
+
+        try:
+            backend = self.backend()
+            for (account, _suffix, container, *_rest), items in groups.items():
+                if self._stop.is_set():
+                    break
+                infos, errors = fetch_infos(backend, self.limits, items, progress=progress, cancel=self._stop)
+                auth_errs = {errors[r["id"]] for r in items
+                             if r["id"] in errors and errors[r["id"]][0] in SIGNIN_CODES + CREDENTIAL_CODES}
+                if auth_errs:
+                    log.warning("リハイドレートの完了の確認: %s/%s の認証が使えません（%s）", account, container,
+                                sorted(auth_errs)[0][0])
+                    if any(c in CREDENTIAL_CODES for c, _m in auth_errs) and self.reauth(items):
+                        continue  # 次の確認で、新しい認証情報で確かめます
+                    for jid in {r["job_id"] for r in items}:
+                        code, msg = sorted(auth_errs)[0]
+                        self.auth_problem(jid, code, msg, items[0]["account"])
                 else:
-                    updates.append(("done", r, {"tier": info.tier, "access_tier_change_time": to_iso(info.access_tier_change_time),
-                                                "etag": info.etag, "size": info.size, "content_md5": info.content_md5}))
-            self._apply_poll(updates, now)
-        for jid in jobs_touched:
-            self._after_poll(jid)
+                    for jid in {r["job_id"] for r in items}:
+                        self.clear_auth_problem(jid)
+                updates = []
+                for r in items:
+                    if r["id"] in errors:
+                        code, msg = errors[r["id"]]
+                        if code == "BlobNotFound":
+                            updates.append(("error", r, {"error_code": code, "error_message": msg}))
+                        else:
+                            updates.append(("recheck", r, {"unknown": True}))
+                            JobLog(self.logs_dir, r["job_id"], self.clock).write("WARN", f"完了の確認に失敗しました: {msg}",
+                                                                               r["blob_name"])
+                        continue
+                    info = infos.get(r["id"])
+                    if info is None:  # 中断したとき
+                        continue
+                    if info.archive_status and info.archive_status.startswith("rehydrate-pending"):
+                        updates.append(("recheck", r, {}))
+                    elif info.tier == "Archive":
+                        updates.append(("error", r, {"error_code": "RehydrationLost",
+                                                     "error_message": "リハイドレートが実行されていません。再要求してください。"}))
+                    else:
+                        updates.append(("done", r, {"tier": info.tier,
+                                                    "access_tier_change_time": to_iso(info.access_tier_change_time),
+                                                    "etag": info.etag, "size": info.size, "content_md5": info.content_md5}))
+                for kind, r, extra in updates:
+                    k = "unknown" if extra.get("unknown") else {"recheck": "pending"}.get(kind, kind)
+                    tally[k] += 1
+                    job_tally[r["job_id"]][k] += 1
+                self._apply_poll(updates, now)
+                # 確認が終わったコンテナーの分から、ジョブを進めます（ダウンロードの開始を、全体の確認の終わりまで待たせません）
+                for jid in {r["job_id"] for r in items}:
+                    self._after_poll(jid)
+        finally:
+            with self._check_lock:
+                for jid in per_job:
+                    self._checks.pop(jid, None)
+                if job_id:
+                    self._checks.pop(job_id, None)
+            self.events.flush()
+            for jid in per_job:
+                self._publish_check(jid, now=True)
+                t = job_tally[jid]
+                JobLog(self.logs_dir, jid, self.clock).write("INFO", "リハイドレートの完了の確認が終わりました（" + _tally_text(t) + "）")
+            log.info("リハイドレートの完了の確認が終わりました（%s。Blob %s 件: %s。%.1f 秒）", label, f"{len(rows):,}",
+                     _tally_text(tally), time.monotonic() - t0)
+            if reason == "startup":
+                self.notify("info", f"リハイドレートの完了の確認が終わりました（{_tally_text(tally)}）", url=where_url)
         return len(rows)
 
     def _apply_poll(self, updates: list, now: datetime) -> None:
@@ -512,9 +644,30 @@ class JobEngine:
 
     # ------------------------------------------------------------ Blob への操作（4.6.2）
 
-    def check_now(self, job_id: str) -> int:
-        n = self.poll(job_id, force=True)
-        return n
+    def check_now(self, job_id: str) -> dict:
+        """[今すぐ確認]。確認は専用のスレッドで行い、すぐに戻ります（Issue #100）。
+
+        戻り値の state: running（確認中。done / total）、waiting（受け付け済み。ほかの確認の後に行う）、none（確認する Blob がない）。"""
+        with self._check_lock:
+            cur = self._checks.get(job_id)
+            if cur is not None:
+                return dict(cur)
+        n = self.db.scalar("SELECT COUNT(*) FROM job_items WHERE job_id=? AND status='rehydrating'", (job_id,)) or 0
+        if not n:
+            log.info("今すぐ確認: リハイドレート中の Blob はありません")
+            return {"state": "none", "done": 0, "total": 0}
+        with self._check_lock:
+            cur = self._checks.get(job_id)
+            if cur is not None:
+                return dict(cur)
+            st = {"state": "waiting", "done": 0, "total": n, "reason": "manual", "started_at": None}
+            self._checks[job_id] = st
+            self._check_requests[job_id] = "manual"
+            busy = len(self._checks) > 1
+        log.info("今すぐ確認を受け付けました（Blob %s 件%s）", f"{n:,}", "。実行中の確認の後に行います" if busy else "")
+        self._publish_check(job_id, now=True)
+        self._check_wake.set()
+        return dict(st)
 
     def raise_priority(self, job_id: str, item_ids: list[int]) -> dict:
         """リハイドレート中（標準）の Blob の優先度を高にします（3.3.8）。"""
@@ -624,45 +777,74 @@ def _set_sleep_state(prevent: bool) -> None:
     set_thread_execution_state(prevent)
 
 
-def fetch_infos(backend, limits: Limits, rows: list) -> tuple[dict[int, BlobInfo], dict[int, tuple[str, str]]]:
-    """同じコンテナー・認証の Blob の情報を取得します。多ければ一覧でまとめて、少なければ1件ずつ（3.3.7・3.3.9）。"""
+def fetch_infos(backend, limits: Limits, rows: list, *, progress: Callable[[list], None] | None = None,
+                cancel: threading.Event | None = None, log_level: int = logging.INFO) -> tuple[dict[int, BlobInfo], dict[int, tuple[str, str]]]:
+    """同じコンテナー・認証の Blob の情報を取得します。多ければ一覧でまとめて、少なければ1件ずつ（3.3.7・3.3.9）。
+
+    progress は、情報を取得できた（または失敗した）行を渡す関数です（画面の進捗）。cancel が設定されたら、途中で戻ります。
+    log_level は、Azure への要求の記録の重要度です（ジョブの確認の段階は、細かく繰り返すため DEBUG）。"""
     infos: dict[int, BlobInfo] = {}
     errors: dict[int, tuple[str, str]] = {}
     if not rows:
         return infos, errors
     target = item_target(rows[0])
     account = rows[0]["storage_account"]
+    where = f"{account}/{rows[0]['container']}"
     remaining = list(rows)
     if len(rows) >= LIST_CHECK_MIN:
-        from ..search.listing import list_target
+        from ..search.listing import Cancelled as ListCancelled, ListStats, list_target
         from ..search.prefix import normalize
         dirs = normalize([r["blob_name"].rsplit("/", 1)[0] + "/" if "/" in r["blob_name"] else "" for r in rows])
-        if len(dirs) > 32:
+        # prefix が多いときは、1 つ上の階層にまとめます（Issue #100: 以前は全体の共通の先頭にしていたため、
+        # 別のリソースの Blob を含むと、コンテナーのほぼ全体を一覧していました）
+        while len(dirs) > 32:
+            dirs = normalize([d[:-1].rsplit("/", 1)[0] + "/" if "/" in d[:-1] else "" for d in dirs])
+        if dirs == [""] or len(dirs) == 1:
             common = os.path.commonprefix([r["blob_name"] for r in rows])
-            dirs = [common]
+            if len(common) > len(dirs[0]):
+                dirs = [common]
         wanted = {r["blob_name"]: r for r in rows}
         found: dict[str, BlobInfo] = {}
 
         def on_items(items):
+            hit = []
             for b in items:
-                if b.name in wanted:
+                r = wanted.get(b.name)
+                if r is not None and b.name not in found:
                     found[b.name] = b
+                    hit.append(r)
+            if hit and progress:
+                progress(hit)
+        stats = ListStats()
+        t0 = time.monotonic()
+        log.log(log_level, "Blob の状態を一覧で確認します: %s（Blob %s 件・prefix %s 個）", where, f"{len(rows):,}", len(dirs))
         try:
-            list_target(backend, target, dirs, on_items=on_items, connection=lambda: limits.request(account))
+            list_target(backend, target, dirs, on_items=on_items, connection=lambda: limits.request(account),
+                        cancel=cancel, stats=stats)
             remaining = []
             for r in rows:
                 if r["blob_name"] in found:
                     infos[r["id"]] = found[r["blob_name"]]
                 else:
                     remaining.append(r)
+            log.log(log_level, "Blob の状態を一覧で確認しました: %s（要求 %s 回・一覧 %s 件・該当 %s 件・%.1f 秒）", where,
+                     f"{stats.requests:,}", f"{stats.listed:,}", f"{len(found):,}", time.monotonic() - t0)
+        except ListCancelled:
+            return infos, errors
         except BackendError as exc:
             log.info("一覧による確認ができないため、1 件ずつ確認します: %s", exc.code)
+    if remaining:
+        log.log(log_level, "Blob の状態を 1 件ずつ確認します: %s（%s 件）", where, f"{len(remaining):,}")
     for r in remaining:
+        if cancel is not None and cancel.is_set():
+            break
         try:
             with limits.request(account):
                 infos[r["id"]] = backend.get_properties(target, r["blob_name"])
         except BackendError as exc:
             errors[r["id"]] = (exc.code, exc.message)
+        if progress:
+            progress([r])
     return infos, errors
 
 
@@ -865,7 +1047,7 @@ class JobRunner(threading.Thread):
                                    r["credential_id"], r["secret_id"]), []).append(r)
             backend = self.engine.backend()
             with ThreadPoolExecutor(max_workers=int(opts["check_concurrency"])) as ex:
-                for i, e in ex.map(lambda g: fetch_infos(backend, self.engine.limits, g), groups.values()):
+                for i, e in ex.map(lambda g: fetch_infos(backend, self.engine.limits, g, log_level=logging.DEBUG), groups.values()):
                     infos.update(i)
                     errors.update(e)
         if self._auth_blocked(rows, errors, "checking", "pending"):

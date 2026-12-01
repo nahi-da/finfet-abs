@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 import urllib.request
 from typing import Callable, Iterator
 
@@ -16,6 +17,16 @@ from .errors import from_exception
 from .proxy import proxy_label, resolve_proxy
 
 log = logging.getLogger(__name__)
+
+
+def _where(target) -> str:
+    if isinstance(target, ContainerRef):
+        return f"{target.account.account}/{target.container}"
+    return getattr(target, "account", "") or ""
+
+
+def _ms(t0: float) -> str:
+    return f"{(time.monotonic() - t0) * 1000:.0f} ms"
 
 
 def arm_for(arm, account: str | None):
@@ -203,71 +214,93 @@ class AzureBackend:
 
     def list_blobs_page(self, target: ContainerRef, prefix: str, continuation: str | None = None,
                         page_size: int = 5000, include_metadata: bool = False) -> ListPage:
+        t0 = time.monotonic()
         try:
             cc = self._container(target)
             pages = cc.list_blobs(name_starts_with=prefix or None, include=["metadata"] if include_metadata else None,
                                   results_per_page=page_size).by_page(continuation_token=continuation)
             page = next(pages)
             items = [_blob_info(p) for p in page]
+            log.debug("Azure: 一覧の取得 %s prefix=%r%s（%s 件%s・%s）", _where(target), prefix or "",
+                      "（続き）" if continuation else "", len(items), "・続きあり" if pages.continuation_token else "", _ms(t0))
             return ListPage(items, pages.continuation_token)
         except StopIteration:
             return ListPage([], None)
         except Exception as exc:  # noqa: BLE001
-            raise self._err(exc, target) from None
+            raise self._fail("一覧の取得", exc, target, t0) from None
+
+    def _fail(self, what: str, exc: BaseException, target, t0: float) -> BackendError:
+        err = self._err(exc, target)
+        log.debug("Azure: %s %s に失敗しました（%s・%s）", what, _where(target), err.code, _ms(t0))
+        return err
 
     def walk_prefixes(self, target: ContainerRef, prefix: str, limit: int = 1000) -> list[str]:
+        t0 = time.monotonic()
         try:
             out = []
             for item in self._container(target).walk_blobs(name_starts_with=prefix or None, delimiter="/"):
                 out.append(item.name[len(prefix):])
                 if len(out) >= limit:
                     break
+            log.debug("Azure: 階層の取得 %s prefix=%r（%s 件・%s）", _where(target), prefix or "", len(out), _ms(t0))
             return out
         except Exception as exc:  # noqa: BLE001
-            raise self._err(exc, target) from None
+            raise self._fail("階層の取得", exc, target, t0) from None
 
     def list_containers(self, account: AccountRef, prefix: str = "", limit: int = 5000) -> list[str]:
+        t0 = time.monotonic()
         try:
             out = []
             for c in self.factory.service(account).list_containers(name_starts_with=prefix or None):
                 out.append(c.name)
                 if len(out) >= limit:
                     break
+            log.debug("Azure: コンテナーの一覧の取得 %s（%s 件・%s）", _where(account), len(out), _ms(t0))
             return out
         except Exception as exc:  # noqa: BLE001
-            raise self._err(exc, account) from None
+            raise self._fail("コンテナーの一覧の取得", exc, account, t0) from None
 
     def account_info(self, account: AccountRef) -> dict:
+        t0 = time.monotonic()
         try:
             info = self.factory.service(account).get_account_information()
+            log.debug("Azure: アカウントの情報の取得 %s（%s）", _where(account), _ms(t0))
             return {"is_hns_enabled": bool(info.get("is_hns_enabled")), "sku_name": info.get("sku_name"),
                     "account_kind": info.get("account_kind")}
         except Exception as exc:  # noqa: BLE001
-            raise self._err(exc, account) from None
+            raise self._fail("アカウントの情報の取得", exc, account, t0) from None
 
     def get_properties(self, target: ContainerRef, blob_name: str) -> BlobInfo:
+        t0 = time.monotonic()
         try:
-            return _blob_info(self._container(target).get_blob_client(blob_name).get_blob_properties())
+            info = _blob_info(self._container(target).get_blob_client(blob_name).get_blob_properties())
+            log.debug("Azure: プロパティの取得 %s/%s（%s）", _where(target), blob_name, _ms(t0))
+            return info
         except Exception as exc:  # noqa: BLE001
-            raise self._err(exc, target) from None
+            raise self._fail(f"プロパティの取得 {blob_name}:", exc, target, t0) from None
 
     def set_tier(self, target: ContainerRef, blob_name: str, tier: str, priority: str) -> None:
+        t0 = time.monotonic()
         try:
             self._container(target).get_blob_client(blob_name).set_standard_blob_tier(tier, rehydrate_priority=priority)
+            log.debug("Azure: 層の変更 %s/%s → %s（%s・%s）", _where(target), blob_name, tier, priority, _ms(t0))
         except Exception as exc:  # noqa: BLE001
-            raise self._err(exc, target) from None
+            raise self._fail(f"層の変更 {blob_name}:", exc, target, t0) from None
 
     def download_range(self, target: ContainerRef, blob_name: str, offset: int, length: int,
                        etag: str | None) -> Iterator[bytes]:
         from azure.core import MatchConditions
+        t0 = time.monotonic()
         try:
             bc = self._container(target).get_blob_client(blob_name)
             kw = {"etag": etag, "match_condition": MatchConditions.IfNotModified} if etag else {}
             stream = bc.download_blob(offset=offset, length=length, max_concurrency=1, **kw)
+            log.debug("Azure: ダウンロード %s/%s（%s バイト目から %s バイト・%s）", _where(target), blob_name, offset, length,
+                      _ms(t0))
             for chunk in stream.chunks():
                 yield chunk
         except Exception as exc:  # noqa: BLE001
-            raise self._err(exc, target) from None
+            raise self._fail(f"ダウンロード {blob_name}:", exc, target, t0) from None
 
     def test_target(self, target: ContainerRef | AccountRef) -> str:
         """接続テスト（3.1.10）。成功の文を返し、失敗は BackendError。"""

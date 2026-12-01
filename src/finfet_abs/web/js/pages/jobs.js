@@ -146,10 +146,14 @@ export async function render(ctx) {
   const check = (r) => h('input', { type: 'checkbox', checked: selected.has(r.id), 'aria-label': '選択', onchange: (e) => { if (e.target.checked) selected.add(r.id); else selected.delete(r.id); } });
 
   // 認証が使えないジョブは「サインインが必要です」などを状態の横に出します（3.3.9）
+  // リハイドレートの完了を確認している間は「確認中 n / m」を出します（Issue #100）
   const statusCell = (r) => {
     const authMsg = r.last_error && AUTH_CODES.has(r.last_error.code) ? r.last_error.message.replace(/。.*$/, '') : '';
-    return h('span', { class: statusClass(r.status, !!authMsg || WARN_STATES.has(r.status)),
-      text: authMsg ? `${r.status_label}・${authMsg}` : r.status_label, title: r.last_error ? r.last_error.message : null });
+    const c = r.checking;
+    const checkMsg = c ? (c.state === 'running' ? `確認中 ${num(c.done)} / ${num(c.total)}` : '確認の順番待ち') : '';
+    const text = [r.status_label, authMsg, checkMsg].filter(Boolean).join('・');
+    return h('span', { class: statusClass(r.status, !!authMsg || WARN_STATES.has(r.status)), text,
+      title: r.last_error ? r.last_error.message : (c ? 'リハイドレートの完了を確認しています' : null) });
   };
 
   const queueCols = [
@@ -223,6 +227,12 @@ export async function render(ctx) {
   }
   const reload = debounce(load, 300);
   for (const t of ['job.changed', 'jobs.order', 'jobs.deleted', 'job.progress']) ctx.onLeave(on(t, reload));
+  // 完了の確認の進捗（Issue #100）は、一覧を取り直さずに状態の列だけを書き換えます
+  const redraw = debounce(() => table.reload(false), 300);
+  ctx.onLeave(on('job.checking', (d) => {
+    const it = items.find((x) => x.id === d.id);
+    if (it) { it.checking = d.checking; redraw(); }
+  }));
   await load();
   table.fit();
 }
