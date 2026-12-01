@@ -65,8 +65,10 @@ def register(router, app) -> None:
         out = jobs.list(req.arg("view") or "queue", req.arg("q") or "", req.arg("result") or "",
                         req.int_arg("offset", 0, 0), req.int_arg("limit", 200, 1, 2000))
         running = set(engine.running_ids())
+        checking = engine.checking_ids()
         for j in out["items"]:
             j["active"] = j["id"] in running
+            j["checking"] = engine.checking(j["id"]) if j["id"] in checking else None
         return json_response(out)
 
     @router.get("/api/v1/jobs/bandwidth")
@@ -93,6 +95,7 @@ def register(router, app) -> None:
         nxt = app.db.scalar("SELECT MIN(next_check_at) FROM job_items WHERE job_id=? AND status='rehydrating'",
                             (req.params["jid"],))
         out["next_check_at"] = nxt
+        out["checking"] = engine.checking(req.params["jid"])
         out["rehydrating_requested"] = jobs.rehydrate_requested_count([req.params["jid"]])
         out["log_dir"] = str(app.location.job_logs_dir)
         return json_response(out)
@@ -173,7 +176,8 @@ def register(router, app) -> None:
             jobs.move_top_and_start(jid)
             return json_response({"ok": True})
         if action == "check-now":
-            return json_response({"checked": engine.check_now(jid)})
+            jobs.get(jid)
+            return json_response(engine.check_now(jid))
         if action == "start-download":
             engine.start_download(jid, mode=body.get("mode") or "all", options=body.get("options"))
             return json_response({"ok": True})

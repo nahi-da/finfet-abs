@@ -426,6 +426,71 @@ class RehydrateTest(JobTestBase):
         self.assertEqual(its["hot/3.log"], "completed")
 
 
+class CheckProgressTest(JobTestBase):
+    """Issue #100: 完了の確認の進捗（画面・ログ）と、[今すぐ確認] がすぐ戻ること。"""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.add("logs", [blob(f"d={d:02d}/h={h:02d}/a.log", tier="Archive") for d in range(1, 5) for h in range(24)])
+        self.sid = self.make_search()
+        self.seen: list = []
+        self.events.subscribe(lambda ev: self.seen.append(ev["data"]) if ev["type"] == "job.checking" else None)
+
+    def test_poll_reports_progress_and_logs(self) -> None:
+        jid = self.create(self.sid, method="rehydrate_only")
+        self.run_until(lambda: self.status(jid) == "waiting_rehydrate")
+        self.seen.clear()
+        with self.assertLogs("finfet_abs.jobs.engine", "INFO") as cm:
+            self.assertEqual(self.engine.poll(force=True, reason="startup"), 96)
+        self.events.flush()
+        text = "\n".join(cm.output)
+        self.assertIn("リハイドレートの完了の確認を開始しました（起動時の確認。ジョブ 1 個・Blob 96 件）", text)
+        self.assertIn("リハイドレートの完了の確認が終わりました", text)
+        self.assertIn("リハイドレート中 96 件", text)
+        states = [d["checking"] for d in self.seen if d["id"] == jid]
+        self.assertEqual(states[0]["state"], "running")
+        self.assertEqual(states[0]["total"], 96)
+        self.assertIsNone(states[-1])  # 終わったら消えます
+        self.assertIsNone(self.engine.checking(jid))
+        log_text = (self.tmp / "logs" / f"{jid}.log").read_text(encoding="utf-8")
+        self.assertIn("リハイドレートの完了の確認を開始しました（起動時の確認。Blob 96 件）", log_text)
+        self.assertIn("リハイドレートの完了の確認が終わりました（完了 0 件・リハイドレート中 96 件）", log_text)
+
+    def test_check_now_returns_at_once(self) -> None:
+        jid = self.create(self.sid, method="rehydrate_only")
+        self.run_until(lambda: self.status(jid) == "waiting_rehydrate")
+        for n in ("d=01/h=00/a.log", "d=02/h=05/a.log"):
+            self.be.complete_rehydration("stexample01", "logs", n)
+        res = self.engine.check_now(jid)  # スレッドを開始していないので、受け付けるだけ
+        self.assertEqual(res["state"], "waiting")
+        self.assertEqual(res["total"], 96)
+        self.assertEqual(self.engine.checking(jid)["state"], "waiting")
+        self.assertEqual(self.engine.check_now(jid)["state"], "waiting")  # 重ねて受け付けません
+        self.assertEqual(len(self.engine._check_requests), 1)
+        self.engine.start()
+        end = time.time() + 10
+        while time.time() < end and self.engine.checking(jid) is not None:
+            time.sleep(0.05)
+        self.assertIsNone(self.engine.checking(jid))
+        done = [r for r in self.items(jid) if r["status"] == "completed"]
+        self.assertEqual(len(done), 2)
+
+    def test_check_now_none(self) -> None:
+        self.assertEqual(self.engine.check_now("nojob")["state"], "none")
+
+    def test_list_check_groups_prefixes(self) -> None:
+        # 96 個のフォルダー（> 32）は、1 つ上の階層（4 個の日）にまとめて一覧します。コンテナー全体（other/ を含む）は一覧しません
+        self.add("logs", [blob(f"other/{i:04d}.log") for i in range(50)])
+        jid = self.create(self.sid, method="rehydrate_only")
+        self.run_until(lambda: self.status(jid) == "waiting_rehydrate")
+        self.be.requests.clear()
+        self.engine.poll(force=True)
+        lists = sorted({r[2] for r in self.be.requests if r[0] == "list"})
+        self.assertTrue(lists)
+        self.assertTrue(all(p.startswith("d=0") for p in lists), lists)
+        self.assertFalse([r for r in self.be.requests if r[0] == "props"])
+
+
 def from_iso(text):
     from finfet_abs.core.clock import from_iso as f
     return f(text)

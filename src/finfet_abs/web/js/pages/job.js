@@ -46,9 +46,21 @@ export async function render(ctx) {
   // ---------------------------------------------------------------- 見出しの行
   async function action(name, extra = {}) {
     try {
-      if (name === 'cancel') { await cancelJobs([id]); } else { await api.post(`/api/v1/jobs/${id}/actions/${name}`, extra); }
+      if (name === 'cancel') { await cancelJobs([id]); } else {
+        const r = await api.post(`/api/v1/jobs/${id}/actions/${name}`, extra);
+        if (name === 'check-now') { checkNowResult(r); return; }
+      }
     } catch (e) { toastError(e); }
     refresh();
+  }
+
+  // [今すぐ確認] はすぐに戻り、確認は裏で進みます（Issue #100）。進捗は job.checking のイベントで表示します
+  function checkNowResult(r) {
+    if (r.state === 'none') { toast('リハイドレート中の Blob はありません。'); refresh(); return; }
+    job.checking = r;
+    drawCheck();
+    if (r.state === 'running') toast(`完了を確認しています（${num(r.done)} / ${num(r.total)} 件）。`);
+    else toast(`完了の確認を受け付けました（${num(r.total)} 件）。`);
   }
 
   function drawHead() {
@@ -119,9 +131,10 @@ export async function render(ctx) {
   });
   speedLine.append(speedEl, h('span', { class: 'labeled' }, h('span', { text: '帯域の上限' }), bwIn, h('span', { text: 'MB/s' })), bwNote, checkEl);
   async function drawSpeed() {
-    const show = job.status === 'running' || job.status === 'waiting_rehydrate';
+    const show = job.status === 'running' || job.status === 'waiting_rehydrate' || !!job.checking;
     speedLine.hidden = !show;
     if (!show) return;
+    drawCheck();
     let bw;
     try { bw = await api.get('/api/v1/jobs/bandwidth'); } catch { return; }
     if (!bwDirty && document.activeElement !== bwIn) {
@@ -129,9 +142,28 @@ export async function render(ctx) {
       bwNote.textContent = bw.mbps ? `≒ ${mbps(bw.mbps)}` : '（無制限）';
     }
     speedEl.textContent = `速度 ${speed(bw.speed)}`;
+    drawCheck();
+  }
+
+  // リハイドレートの完了の確認（3.3.9）。確認の間は進捗を出し、[今すぐ確認] を押せなくします（Issue #100）
+  function drawCheck() {
     clear(checkEl);
-    checkEl.classList.toggle('push', !!job.next_check_at);
-    if (job.next_check_at) checkEl.append(h('span', { class: 'muted', text: `次の確認 ${timeShort(job.next_check_at)}` }), ' ', linkButton('今すぐ確認', () => action('check-now')));
+    const c = job.checking;
+    checkEl.classList.toggle('push', !!(c || job.next_check_at));
+    if (c) {
+      const text = c.state === 'running'
+        ? `リハイドレートの完了を確認中（${num(c.done)} / ${num(c.total)} 件）`
+        : `完了の確認の順番待ち（${num(c.total)} 件。ほかのジョブの確認の後に行います）`;
+      const btn = linkButton('今すぐ確認', () => {});
+      btn.disabled = true;
+      checkEl.append(h('span', { class: 'busy-text', role: 'status', text }), ' ', btn);
+      return;
+    }
+    if (job.next_check_at) {
+      const due = Date.parse(job.next_check_at) <= Date.now();
+      checkEl.append(h('span', { class: 'muted', text: due ? '次の確認 まもなく' : `次の確認 ${timeShort(job.next_check_at)}` }), ' ',
+        linkButton('今すぐ確認', () => action('check-now')));
+    }
   }
 
   // ---------------------------------------------------------------- タブ
@@ -393,6 +425,14 @@ export async function render(ctx) {
   ctx.onLeave(on('job.changed', (d) => { if (d.id === id) refreshSoon(); }));
   ctx.onLeave(on('job.progress', (d) => { if (d.id === id) refreshSoon(); }));
   ctx.onLeave(on('rehydrate.done', (d) => { if ((d.job_ids || []).includes(id)) refreshSoon(); }));
+  ctx.onLeave(on('job.checking', (d) => {
+    if (d.id !== id) return;
+    const was = !!job.checking;
+    job.checking = d.checking;
+    if (!was && d.checking && speedLine.hidden) { drawSpeed(); return; }
+    drawCheck();
+    if (was && !d.checking) refreshSoon();  // 確認が終わったら、件数と次の確認の時刻を取り直します
+  }));
   const timer = setInterval(() => { if (job.status === 'running') drawSpeed(); }, 2000);
   ctx.onLeave(() => clearInterval(timer));
   drawHead();

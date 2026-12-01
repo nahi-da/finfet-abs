@@ -470,3 +470,10 @@ details.more[open] summary { margin-bottom: var(--sp-2); }
 .kf-discover:empty { display: none; }
 /* ジョブの次の確認（v1.8.6）: 行の右に寄せます */
 .summary-line .speed-check.push { margin-left: auto; }
+/* 完了の確認中（Issue #100）: 小さな回転の印を付けます */
+.speed-check .busy-text { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.speed-check .busy-text::before {
+  content: ''; flex: none; width: 12px; height: 12px; border-radius: 50%;
+  border: 2px solid var(--line-strong); border-top-color: var(--accent); animation: spin 0.9s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) { .speed-check .busy-text::before { animation-duration: 2.4s; } }
