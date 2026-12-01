@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections import deque
 
 from ..core import winflash
 from ..core.settings import DEFAULT_CLIENT_ID
@@ -13,18 +12,9 @@ from ..server.http import Request, json_response
 from ..version import APP_NAME, __version__
 
 
-MAX_NOTICES = 50
-
-
 def register(router, app) -> None:
-    # お知らせ（4.3.5）: 起動している間だけ、最近の 50 件を覚えます（再読み込み・別のタブでも同じものを出すため）
-    notices: deque = deque(maxlen=MAX_NOTICES)
-    read = {"seq": 0}
-
-    def on_event(ev: dict) -> None:
-        if ev["type"] == "notify":
-            notices.appendleft({"seq": ev["seq"], "at": ev["at"], **ev["data"]})
-    app.events.subscribe(on_event)
+    # お知らせ（4.3.5）は app.notices（NoticeStore）が、アプリを作ったときから覚えています
+    notices = app.notices
 
     # タスクバーのアイコンの点滅（v1.8.6）: 画面がアクティブでないときに、画面から呼びます。
     # 複数のタブが同じお知らせで呼んでも、1 回だけ点滅させます
@@ -71,8 +61,8 @@ def register(router, app) -> None:
 
     @router.post("/api/v1/notices/read")
     def notices_read(req: Request):
-        read["seq"] = max(read["seq"], int((req.json() or {}).get("seq") or app.events.last))
-        return json_response({"read_seq": read["seq"]})
+        seq = notices.mark_read(int((req.json() or {}).get("seq") or app.events.last))
+        return json_response({"read_seq": seq})
 
     @router.get("/api/v1/session")
     def session(req: Request):
@@ -95,9 +85,11 @@ def register(router, app) -> None:
             "network_data_dir": loc.is_network,
             "warnings": warnings,
             "events_last": app.events.last,
-            "notices": list(notices),
-            "notices_read_seq": read["seq"],
+            "notices": notices.list(),
+            "notices_read_seq": notices.read_seq,
             "jobs_attention": app.services["jobs"].attention_count() if "jobs" in (app.services or {}) else 0,
+            # 完了の確認の状態（上部のバー。2026-12-02）: 画面は開いた時点の状態をここで読み、その後はイベントで更新します
+            "rehydrate_checking": app.services["job_engine"].check_overview() if "job_engine" in (app.services or {}) else None,
         })
 
     @router.get("/api/v1/events")
