@@ -7,7 +7,7 @@ import { confirmDialog, infoDialog } from './parts/dialog.js';
 import { announce, setTitle as setDocTitle } from './parts/attention.js';
 import { openMenu } from './parts/menu.js';
 import { activityPopup, addNotice, lastSeq, markAllRead, notices, setNoticeHandler, toast, toastError, unreadCount } from './parts/toast.js';
-import { dateShort } from './format.js';
+import { dateShort, num } from './format.js';
 import { setUiLogLevel, startUiLog, uiLog } from './uilog.js';
 
 /** URL → ページ（4.2.2）。[正規表現, ページのモジュール, ナビゲーションの項目, ページ名] */
@@ -299,6 +299,18 @@ async function accountMenu(anchor) {
 }
 
 /** サインインの状態を表示に反映します。 */
+function drawCheckIndicator(c) {
+  const el = document.getElementById('check-indicator');
+  if (!el) return;
+  el.hidden = !c;
+  if (!c) return;
+  const text = c.jobs
+    ? `リハイドレートの完了を確認中（${num(c.done)} / ${num(c.total)} 件）`
+    : `リハイドレートの完了の確認の順番待ち（ジョブ ${num(c.waiting)} 個）`;
+  el.querySelector('.check-text').textContent = text;
+  el.title = `${c.reason === 'startup' ? '起動時の確認: ' : ''}${text}。クリックでジョブページを開きます`;
+}
+
 export function setAuth(auth) {
   app.auth = auth;
   const btn = document.getElementById('account-btn');
@@ -336,7 +348,13 @@ async function boot() {
   setNoticeHandler(updateNoticeButton);
   document.getElementById('notices-btn').addEventListener('click', (e) => showNotices(e.currentTarget));
   document.getElementById('account-btn').addEventListener('click', (e) => accountMenu(e.currentTarget));
-  events.setConnectionHandler((ok) => { document.getElementById('conn-lost').hidden = ok; });
+  let connLost = false;
+  events.setConnectionHandler((ok) => {
+    document.getElementById('conn-lost').hidden = ok;
+    // つなぎ直したら、確認中の状態を読み直します（2026-12-02）
+    if (ok && connLost) api.get('/api/v1/jobs/checking').then((r) => drawCheckIndicator(r.checking)).catch(() => { /* 次の機会に */ });
+    connLost = !ok;
+  });
   events.on('notify', (d, ev) => {
     const added = addNotice(d.level || 'info', d.text, d.url, { seq: ev?.seq, at: ev?.at });
     // ポップアップ（v1.5.0）: 新しく届いたものだけ（つなぎ直しで再送された古いものは出しません）。見ているページのものは出しません
@@ -363,6 +381,12 @@ async function boot() {
       } catch { /* 次の機会に */ }
     }
   });
+  // リハイドレートの完了の確認中（2026-12-02）: 開いた時点の状態（セッション）を出し、その後はイベントで更新します。
+  // イベントを取りこぼした・つなぎ直した場合は、状態を読み直します（時間に頼らず、画面を開いたのが確認の前でも後でも同じに出ます）
+  drawCheckIndicator(s.rehydrate_checking);
+  events.on('rehydrate.checking', (d) => drawCheckIndicator(d.checking));
+  const reloadCheck = () => api.get('/api/v1/jobs/checking').then((r) => drawCheckIndicator(r.checking)).catch(() => { /* 次の機会に */ });
+  events.on('reset', reloadCheck);
   events.on('nav.counts', (d) => {
     const el = document.getElementById('nav-jobs-count');
     el.textContent = d.jobs_attention ? String(d.jobs_attention) : '';

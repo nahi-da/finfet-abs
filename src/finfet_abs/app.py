@@ -15,7 +15,7 @@ from . import console
 from .core import instance, logs, paths, winapi
 from .core.clock import SYSTEM_CLOCK, Clock
 from .core.db import Database
-from .core.events import EventBus
+from .core.events import EventBus, NoticeStore
 from .core.paths import DataLocation
 from .core.settings import Settings
 from .server.security import Security
@@ -36,6 +36,8 @@ class App:
         self.settings = Settings(location.settings_path)
         self.db = Database(location.db_path, network=location.is_network)
         self.events = EventBus()
+        #: お知らせ（4.3.5）。ほかの部品より先に購読を始め、起動の途中のお知らせも残します
+        self.notices = NoticeStore(self.events)
         self.security = Security()
         self.job_log = logs.JobLog(location.job_logs_dir)
         self.shutdown_event = threading.Event()
@@ -174,6 +176,8 @@ def run(args) -> int:
     logs.set_console(app.settings.get("log.console"), app.settings.get("log.console_level"))
     # 更新の確認（2026-12-01）: 結果をコンソールのログにも出すため、ここで始めます
     app.services["update_on_startup"]()
+    # 起動時のリハイドレートの完了の確認（3.3.9）: お知らせと画面の API を用意した後に始めます（2026-12-02。時間で待たない）
+    app.services["job_engine"].start_startup_check()
 
     def on_console_event(event: int) -> None:
         app.request_shutdown()

@@ -23,6 +23,16 @@ body { display: flex; flex-direction: column; min-height: 100vh; min-height: 100
 .topbar .conn-lost { color: var(--danger); min-width: 0; }
 .topbar .link-btn { min-height: var(--tap-small); }
 .topbar #account-btn { min-width: 0; max-width: 32ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+/* リハイドレートの完了の確認中（2026-12-02）: 画面を開いた時点の状態を読んで出します。クリックでジョブページ */
+.topbar .check-indicator { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; color: var(--text-muted); font-size: var(--fs-small); white-space: nowrap; }
+.topbar .check-indicator[hidden] { display: none; }
+.topbar .check-indicator:hover { color: var(--text); text-decoration: none; }
+.topbar .check-indicator .check-text { overflow: hidden; text-overflow: ellipsis; }
+.topbar .check-indicator::before {
+  content: ''; flex: none; width: 12px; height: 12px; border-radius: 50%;
+  border: 2px solid var(--line-strong); border-top-color: var(--accent); animation: spin 0.9s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) { .topbar .check-indicator::before { animation-duration: 2.4s; } }
 
 .shell { display: flex; flex: 1; min-height: 0; }
 
@@ -122,6 +132,7 @@ body.nav-compact .nav .nav-bottom a .icon-external { display: none; }
   .topbar .app-name { margin-left: var(--sp-1); }
   .topbar .conn-lost { position: fixed; left: 0; right: 0; top: var(--topbar-h); padding: var(--sp-1) var(--sp-3); background: var(--bg-raised); border-bottom: 1px solid var(--danger); }
   .topbar #account-btn { max-width: 14ch; }
+  .topbar .check-indicator .check-text { display: none; }  /* 狭い幅では回転の印だけ（title に文） */
   .nav {
     position: fixed;
     left: 0;

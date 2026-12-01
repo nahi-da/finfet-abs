@@ -99,3 +99,30 @@ class EventBus:
                 if remaining <= 0 or self._stop.is_set():
                     return {"last": self._seq, "events": []}
                 self._cond.wait(min(remaining, 1.0))
+
+
+class NoticeStore:
+    """お知らせ（4.3.5）: 起動している間だけ、最近のお知らせ（notify のイベント）を覚えます（再読み込み・別のタブでも同じものを出すため）。
+
+    アプリを作るときに購読を始めます。以前は画面の API を組み立てるときに購読していたため、それより前（ジョブのエンジンの開始の直後など）に
+    出たお知らせが残りませんでした（2026-12-02）。"""
+
+    def __init__(self, events: EventBus, maxlen: int = 50) -> None:
+        self.items: deque = deque(maxlen=maxlen)
+        self.read_seq = 0
+        self._lock = threading.Lock()
+        events.subscribe(self._on_event)
+
+    def _on_event(self, ev: dict) -> None:
+        if ev["type"] == "notify":
+            with self._lock:
+                self.items.appendleft({"seq": ev["seq"], "at": ev["at"], **ev["data"]})
+
+    def list(self) -> list[dict]:
+        with self._lock:
+            return list(self.items)
+
+    def mark_read(self, seq: int) -> int:
+        with self._lock:
+            self.read_seq = max(self.read_seq, int(seq))
+            return self.read_seq

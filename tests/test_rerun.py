@@ -192,6 +192,7 @@ class StartupCheckTest(JobTestBase):
         # 次の確認の時刻の前でも、起動時には確認します
         self.settings.update({"rehydrate.check_on_startup": True})
         self.engine.start()
+        self.assertTrue(self.engine.start_startup_check())  # app.run が、ローカルWebサーバーを始めた後に呼びます
         self.run_until(lambda: self.status(jid) == "waiting_download")
 
     def test_no_check_on_startup(self) -> None:
@@ -201,6 +202,7 @@ class StartupCheckTest(JobTestBase):
         self.be.complete_rehydration("stexample01", "logs", "u/arc.log")
         self.settings.update({"rehydrate.check_on_startup": False})
         self.engine.start()
+        self.assertFalse(self.engine.start_startup_check())
         time.sleep(1.5)
         self.assertEqual(self.status(jid), "waiting_rehydrate")
 

@@ -434,7 +434,7 @@ class CheckProgressTest(JobTestBase):
         self.add("logs", [blob(f"d={d:02d}/h={h:02d}/a.log", tier="Archive") for d in range(1, 5) for h in range(24)])
         self.sid = self.make_search()
         self.seen: list = []
-        self.events.subscribe(lambda ev: self.seen.append(ev["data"]) if ev["type"] == "job.checking" else None)
+        self.events.subscribe(lambda ev: self.seen.append(ev["data"]) if ev["type"] in ("job.checking", "rehydrate.checking") else None)
 
     def test_poll_reports_progress_and_logs(self) -> None:
         jid = self.create(self.sid, method="rehydrate_only")
@@ -447,10 +447,16 @@ class CheckProgressTest(JobTestBase):
         self.assertIn("リハイドレートの完了の確認を開始しました（起動時の確認。ジョブ 1 個・Blob 96 件）", text)
         self.assertIn("リハイドレートの完了の確認が終わりました", text)
         self.assertIn("リハイドレート中 96 件", text)
-        states = [d["checking"] for d in self.seen if d["id"] == jid]
+        states = [d["checking"] for d in self.seen if "id" in d and d["id"] == jid]
         self.assertEqual(states[0]["state"], "running")
         self.assertEqual(states[0]["total"], 96)
         self.assertIsNone(states[-1])  # 終わったら消えます
+        # 上部のバーの全体の状態（2026-12-02）
+        overview = [d["checking"] for d in self.seen if "id" not in d]
+        self.assertEqual(overview[0]["jobs"], 1)
+        self.assertEqual(overview[0]["total"], 96)
+        self.assertIsNone(overview[-1])
+        self.assertIsNone(self.engine.check_overview())
         self.assertIsNone(self.engine.checking(jid))
         log_text = (self.tmp / "logs" / f"{jid}.log").read_text(encoding="utf-8")
         self.assertIn("リハイドレートの完了の確認を開始しました（起動時の確認。Blob 96 件）", log_text)
@@ -465,6 +471,7 @@ class CheckProgressTest(JobTestBase):
         self.assertEqual(res["state"], "waiting")
         self.assertEqual(res["total"], 96)
         self.assertEqual(self.engine.checking(jid)["state"], "waiting")
+        self.assertEqual(self.engine.check_overview(), {"jobs": 0, "waiting": 1, "done": 0, "total": 0, "reason": None})
         self.assertEqual(self.engine.check_now(jid)["state"], "waiting")  # 重ねて受け付けません
         self.assertEqual(len(self.engine._check_requests), 1)
         self.engine.start()

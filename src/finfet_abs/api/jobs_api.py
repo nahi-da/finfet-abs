@@ -88,6 +88,11 @@ def register(router, app) -> None:
         app.events.publish("bandwidth.changed", {"mbps": v})
         return json_response({"mbps": v})
 
+    @router.get("/api/v1/jobs/checking")
+    def get_checking(req: Request):
+        # 完了の確認の状態（上部のバー。2026-12-02）。画面がつなぎ直したときに読み直します
+        return json_response({"checking": engine.check_overview()})
+
     @router.get("/api/v1/jobs/{jid}")
     def get_job(req: Request):
         out = jobs.get(req.params["jid"])

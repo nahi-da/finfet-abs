@@ -152,7 +152,6 @@ class JobEngine:
         self.on_blob_changed: Callable[[str, str, str, str], None] | None = None
         #: 呼び出したときの認証の決め方（3.1.9）。保存した認証情報が削除されたときの探し直しに使います
         self.resolve_auth = resolve_auth
-        self._startup_poll = False
         #: 完了の確認（3.3.9）の状態。ジョブ ID → {"state": "waiting" | "running", "done", "total", "reason", "started_at"}。
         #: 確認は専用のスレッドで行い、画面に進捗を出します（Issue #100: 起動時の確認が、画面にもログにも出ていませんでした）
         self._checks: dict[str, dict] = {}
@@ -161,8 +160,6 @@ class JobEngine:
         self._check_lock = threading.Lock()
         self._check_wake = threading.Event()
         self._poll_thread: threading.Thread | None = None
-        #: 起動時の確認を始めるまでの秒数。画面が開いてから始め、進捗とお知らせが画面に届くようにします（Issue #100）
-        self.startup_check_delay = 3.0
         self.speed = Speed()
         self.md5_lock = threading.Lock()
         self._runners: dict[str, JobRunner] = {}
@@ -180,8 +177,6 @@ class JobEngine:
     # ------------------------------------------------------------ 開始・終了
 
     def start(self) -> None:
-        # 起動時に、リハイドレート待ちのジョブを確認します（3.3.9。設定でオフにできます）
-        self._startup_poll = bool(self.settings.get("rehydrate.check_on_startup"))
         if self._thread is None:
             self._thread = threading.Thread(target=self._loop, name="job-scheduler", daemon=True)
             self._thread.start()
@@ -203,6 +198,19 @@ class JobEngine:
             self._thread.join(timeout)
         if self._poll_thread is not None:
             self._poll_thread.join(timeout)
+
+    def start_startup_check(self) -> bool:
+        """起動時の確認（3.3.9。設定でオフにできます）を始めます。受け付けたら True。
+
+        app.run が、ローカルWebサーバーを始めた後に呼びます（起動の順番で、お知らせと画面の API が用意された後に始めるため。
+        v1.10.1 では、時間〈3 秒〉を待って始めていましたが、環境によって間に合わないことがあるため、順番で決めるようにしました）。
+        確認の処理は、画面が開いているかどうかに関係なく、すぐに始めます。画面は、開いた時点の状態を API で読みます。"""
+        if not self.settings.get("rehydrate.check_on_startup"):
+            return False
+        with self._check_lock:
+            self._check_requests.setdefault("*", "startup")
+        self._check_wake.set()
+        return True
 
     def wake(self) -> None:
         self._wake.set()
@@ -313,12 +321,6 @@ class JobEngine:
 
     def _poll_loop(self) -> None:
         """完了の確認（3.3.9）のスレッド。確認に時間がかかっても、ジョブの割り当て（スケジューラー）を止めません。"""
-        if self._startup_poll:
-            self._startup_poll = False
-            if not self._check_requests:
-                self._stop.wait(self.startup_check_delay)
-            with self._check_lock:
-                self._check_requests.setdefault("*", "startup")
         while not self._stop.is_set():
             try:
                 with self._check_lock:
@@ -347,13 +349,29 @@ class JobEngine:
         with self._check_lock:
             return set(self._checks)
 
+    def check_overview(self) -> dict | None:
+        """すべてのジョブの完了の確認の状態をまとめたもの（上部のバーの表示用）。確認していなければ None。
+
+        jobs は確認中のジョブの数、waiting は順番待ちのジョブの数、done / total は確認中の Blob の数。"""
+        with self._check_lock:
+            if not self._checks:
+                return None
+            running = [c for c in self._checks.values() if c["state"] == "running"]
+            reasons = {c.get("reason") for c in running}
+            return {"jobs": len(running), "waiting": len(self._checks) - len(running),
+                    "done": sum(c["done"] for c in running), "total": sum(c["total"] for c in running),
+                    "reason": "startup" if "startup" in reasons else (next(iter(reasons)) if reasons else None)}
+
     def _publish_check(self, job_id: str, now: bool = False) -> None:
         st = self.checking(job_id)
         data = {"id": job_id, "checking": st}
+        overview = {"checking": self.check_overview()}
         if now:
             self.events.publish("job.checking", data)
+            self.events.publish("rehydrate.checking", overview)
         else:
             self.events.publish_coalesced("job.checking", job_id, data)
+            self.events.publish_coalesced("rehydrate.checking", "all", overview)
 
     def wants_no_sleep(self) -> bool:
         """ダウンロード中（実行中のジョブがある）、または設定でリハイドレート待ちの間も、スリープしないか。"""
