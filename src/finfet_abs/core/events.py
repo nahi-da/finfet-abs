@@ -61,7 +61,9 @@ class EventBus:
         return ev["seq"]
 
     def publish_coalesced(self, type_: str, key: str, data: Any) -> None:
-        """進捗のイベントを、まとめて 0.5 秒ごとに発行します（同じキーの古いものは置き換えます）。"""
+        """進捗のイベントを、まとめて 0.5 秒ごとに発行します（同じキーの古いものは置き換えます）。
+
+        data に関数を渡すと、発行する直前に呼んで、その戻り値を発行します（その時点の状態を出すため。2026-12-02）。"""
         with self._pending_lock:
             self._pending[(type_, key)] = data
 
@@ -71,6 +73,12 @@ class EventBus:
             pending = self._pending
             self._pending = {}
         for (type_, _key), data in pending.items():
+            if callable(data):
+                try:
+                    data = data()
+                except Exception:  # noqa: BLE001
+                    log.exception("イベントの内容を作れませんでした")
+                    continue
             self.publish(type_, data)
 
     def _flush_loop(self) -> None:

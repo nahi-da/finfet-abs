@@ -175,6 +175,7 @@ class SearchService:
                 log.exception("検索履歴に記録できませんでした")
         with self._lock:
             self._runs[sid] = run
+        self._progress(run)  # 実行中の処理（上部のバー）に、始まった検索を出すため
         log.info("検索を開始しました（接続先 %s 件）", len(cond["targets"]))
         run.thread = threading.Thread(target=self._run, args=(run,), name=f"search-{sid[:8]}", daemon=True)
         run.thread.start()
@@ -658,6 +659,9 @@ class SearchService:
                 self._pending[run.id] = run.pending
                 for old in list(self._pending)[:-3]:
                     del self._pending[old]
+        # 終わったことを伝える前に、実行中の一覧から外します（上部のバーが、終わった検索を出し続けないように。2026-12-02）
+        with self._lock:
+            self._runs.pop(run.id, None)
         self.events.publish("search.done", {"id": run.id, "status": status, "matched": count, "truncated": run.limit_hit,
                                             "elapsed_ms": elapsed})
         log.info("検索が終了しました（%s・一致 %s 件・%.1f 秒）", status, count, elapsed / 1000)
@@ -666,8 +670,6 @@ class SearchService:
                                      sum(1 for t in targets if t["status"] == "error"), run.limit_hit, elapsed)
         self.events.publish("notify", {"level": level, "text": text, "url": f"/searches/{run.id}", "kind": "search",
                                        "search_id": run.id})
-        with self._lock:
-            self._runs.pop(run.id, None)
 
     # ------------------------------------------------------------ 操作
 
@@ -675,6 +677,11 @@ class SearchService:
         """実行中の検索があるか。"""
         with self._lock:
             return bool(self._runs)
+
+    def running_runs(self) -> list[SearchRun]:
+        """実行中の検索（始めた順）。"""
+        with self._lock:
+            return list(self._runs.values())
 
     def running(self, sid: str) -> bool:
         with self._lock:
@@ -714,6 +721,7 @@ class SearchService:
         run.targets[no].update(matched=0, listed=0, requests=0)
         with self._lock:
             self._runs[sid] = run
+        self._progress(run)
         run.thread = threading.Thread(target=self._run_retry, args=(run, no, t, fixed), daemon=True)
         run.thread.start()
 

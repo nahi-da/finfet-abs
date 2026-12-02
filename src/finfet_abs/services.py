@@ -108,6 +108,9 @@ def setup_services(app) -> None:
                                 time_scale=(lambda: app.settings.get("demo.time_scale")) if app.demo else None)
     # ジョブの確認で、Blob がない・層や内容が検索の時と違うと分かったら、その Blob を含む保存した一覧の範囲を消します（2026-11-30）
     s["job_engine"].on_blob_changed = lambda a, suf, c, n: s["liststore"].invalidate(a, suf, c, n)
+    # 実行中の処理（上部のバー。2026-12-02）
+    from .activity import ActivityTracker
+    s["activity"] = ActivityTracker(db=app.db, events=app.events, search=s["search"], job_engine=s["job_engine"])
 
     def on_limits(keys: list[str]) -> None:
         if any(k.startswith("transfer.") for k in keys):

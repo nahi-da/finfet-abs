@@ -88,9 +88,17 @@ def register(router, app) -> None:
             "notices": notices.list(),
             "notices_read_seq": notices.read_seq,
             "jobs_attention": app.services["jobs"].attention_count() if "jobs" in (app.services or {}) else 0,
-            # 完了の確認の状態（上部のバー。2026-12-02）: 画面は開いた時点の状態をここで読み、その後はイベントで更新します
+            # 完了の確認の状態（v1.11.0）
             "rehydrate_checking": app.services["job_engine"].check_overview() if "job_engine" in (app.services or {}) else None,
+            # 実行中の処理（上部のバー。2026-12-02）: 画面は開いた時点の状態をここで読み、その後はイベント activity で更新します
+            "activity": app.services["activity"].overview() if "activity" in (app.services or {}) else None,
         })
+
+    @router.get("/api/v1/activity")
+    def activity(req: Request):
+        """実行中の処理（上部のバー。イベントを取りこぼしたとき・つなぎ直したときに読み直します）。"""
+        tracker = (app.services or {}).get("activity")
+        return json_response({"activity": tracker.overview() if tracker is not None else None})
 
     @router.get("/api/v1/events")
     def events(req: Request):
